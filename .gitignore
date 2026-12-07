@@ -24,3 +24,9 @@ Thumbs.db
 *.tmp
 *.mp3
 *.wav
+
+# Local SQLite database & user data
+data/
+*.db
+*.sqlite
+*.sqlite3
