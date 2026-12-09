@@ -1,14 +1,13 @@
-"""Text-to-speech utilities using gTTS for spoken Sinhala, Tamil, and English responses."""
+"""Google Cloud Text-to-Speech utilities for Hela Govi responses."""
 
-from io import BytesIO
 import re
-from gtts import gTTS
+from google.cloud import texttospeech_v1
 
 from i18n import LANGUAGES
 
 
 def clean_text_for_speech(text: str) -> str:
-    """Strip markdown formatting so gTTS reads responses naturally."""
+    """Strip markdown formatting before speech synthesis."""
     if not text:
         return ""
     cleaned = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
@@ -20,14 +19,21 @@ def clean_text_for_speech(text: str) -> str:
 
 
 def synthesize_speech(text: str, lang_code: str) -> bytes:
-    """Convert response text into MP3 audio bytes using gTTS."""
+    """Convert response text into MP3 audio bytes using Google Cloud TTS."""
     spoken_text = clean_text_for_speech(text)
     if not spoken_text:
         raise ValueError("No text available for speech synthesis.")
 
-    tts_lang = LANGUAGES.get(lang_code, LANGUAGES["en"])["tts_lang"]
-    audio_buffer = BytesIO()
-    tts = gTTS(text=spoken_text, lang=tts_lang, slow=False)
-    tts.write_to_fp(audio_buffer)
-    audio_buffer.seek(0)
-    return audio_buffer.read()
+    language = LANGUAGES.get(lang_code, LANGUAGES["en"])
+    client = texttospeech_v1.TextToSpeechClient()
+    response = client.synthesize_speech(
+        input=texttospeech_v1.SynthesisInput(text=spoken_text),
+        voice=texttospeech_v1.VoiceSelectionParams(
+            language_code=language["tts_lang"],
+            name=language["tts_voice"],
+        ),
+        audio_config=texttospeech_v1.AudioConfig(
+            audio_encoding=texttospeech_v1.AudioEncoding.MP3,
+        ),
+    )
+    return response.audio_content

@@ -1,8 +1,7 @@
-"""Gemini API service using google-genai SDK (Interactions API + File API) with gemini-4-hydrogen."""
+"""Gemini API service using google-genai GenerateContent API and File API."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 from pathlib import Path
 import re
@@ -10,15 +9,21 @@ import time
 from typing import Any
 
 from google import genai
+from google.genai import types
 
 from i18n import CROPS, LANGUAGES
 
-MODEL_ID = "gemini-4-hydrogen"
+MODEL_ID = "gemini-3.1-flash-lite"
 
 
-def get_client(api_key: str | None = None) -> genai.Client:
+def get_client(api_key: str | None = None, *, timeout_ms: int | None = None) -> genai.Client:
     """Create a google-genai client using the provided key or GEMINI_API_KEY env var."""
     cleaned_key = (api_key or "").strip()
+    http_options = types.HttpOptions(timeout=timeout_ms) if timeout_ms is not None else None
+    if http_options is not None:
+        if cleaned_key:
+            return genai.Client(api_key=cleaned_key, http_options=http_options)
+        return genai.Client(http_options=http_options)
     if cleaned_key:
         return genai.Client(api_key=cleaned_key)
     return genai.Client()
@@ -178,86 +183,63 @@ def ask_hela_govi(
     image_mime_type: str = "image/jpeg",
     audio_bytes: bytes | None = None,
     audio_mime_type: str = "audio/wav",
-    previous_interaction_id: str | None = None,
-) -> tuple[str, str]:
-    """Send multimodal turn to gemini-4-hydrogen using the Interactions API."""
+    conversation_history: list[dict[str, str]] | None = None,
+) -> tuple[str, str | None]:
+    """Send a multimodal farmer question and attached manuals to Gemini."""
     system_instruction = build_system_instruction(lang_code, crop_key)
 
-    def _build_input(include_docs: bool) -> list[dict[str, Any]]:
-        parts: list[dict[str, Any]] = []
-        if include_docs:
-            for doc in uploaded_docs:
-                parts.append(
-                    {
-                        "type": "document",
-                        "uri": doc["uri"],
-                        "mime_type": doc["mime_type"],
-                    }
-                )
-        if image_bytes:
-            parts.append(
-                {
-                    "type": "image",
-                    "data": base64.b64encode(image_bytes).decode("utf-8"),
-                    "mime_type": image_mime_type,
-                }
+    parts: list[types.Part] = []
+    for doc in uploaded_docs:
+        parts.append(
+            types.Part.from_uri(
+                file_uri=doc["uri"],
+                mime_type=doc["mime_type"],
             )
-        if audio_bytes:
-            parts.append(
-                {
-                    "type": "audio",
-                    "data": base64.b64encode(audio_bytes).decode("utf-8"),
-                    "mime_type": audio_mime_type,
-                }
-            )
+        )
+    if image_bytes:
+        parts.append(types.Part.from_bytes(data=image_bytes, mime_type=image_mime_type))
+    if audio_bytes:
+        parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=audio_mime_type))
 
-        crop_name = CROPS.get(crop_key, CROPS["paddy"])["en"]
-        prompt_parts = [f"Selected crop: {crop_name}."]
-        if user_text.strip():
-            prompt_parts.append(f"Farmer's message: {user_text.strip()}")
-        else:
-            if image_bytes and audio_bytes:
-                prompt_parts.append(
-                    "The farmer uploaded a crop leaf photo and recorded a voice question. "
-                    "Please examine both using the Sri Lanka DOA manuals and reply."
-                )
-            elif audio_bytes:
-                prompt_parts.append(
-                    "The farmer recorded a voice question. Please listen and reply using the Sri Lanka DOA manuals."
-                )
-            elif image_bytes:
-                prompt_parts.append(
-                    "The farmer uploaded a crop leaf photo. Please diagnose any visible disease or pest "
-                    "using the Sri Lanka DOA manuals and give practical advice."
-                )
+    prompt_parts = []
+    if conversation_history:
+        recent_history = conversation_history[-12:]
+        history_lines = []
+        for message in recent_history:
+            text = message.get("text", "").strip()
+            if text:
+                speaker = "Farmer" if message.get("role") == "user" else "Advisor"
+                history_lines.append(f"{speaker}: {text}")
+        if history_lines:
+            prompt_parts.append("Recent conversation:\n" + "\n".join(history_lines))
 
-        parts.append({"type": "text", "text": " ".join(prompt_parts)})
-        return parts
-
-    # Attach PDF documents on the first turn of an interaction chain.
-    if previous_interaction_id:
-        try:
-            interaction = client.interactions.create(
-                model=MODEL_ID,
-                system_instruction=system_instruction,
-                input=_build_input(include_docs=False),
-                previous_interaction_id=previous_interaction_id,
-            )
-        except Exception:
-            # Fallback to a fresh chain with all DOA PDFs if previous_interaction_id expired.
-            interaction = client.interactions.create(
-                model=MODEL_ID,
-                system_instruction=system_instruction,
-                input=_build_input(include_docs=True),
-            )
-    else:
-        interaction = client.interactions.create(
-            model=MODEL_ID,
-            system_instruction=system_instruction,
-            input=_build_input(include_docs=True),
+    crop_name = CROPS.get(crop_key, CROPS["paddy"])["en"]
+    prompt_parts.append(f"Selected crop: {crop_name}.")
+    if user_text.strip():
+        prompt_parts.append(f"Farmer's message: {user_text.strip()}")
+    elif image_bytes and audio_bytes:
+        prompt_parts.append(
+            "The farmer uploaded a crop leaf photo and recorded a voice question. "
+            "Please examine both using the Sri Lanka DOA manuals and reply."
+        )
+    elif audio_bytes:
+        prompt_parts.append(
+            "The farmer recorded a voice question. Please listen and reply using the Sri Lanka DOA manuals."
+        )
+    elif image_bytes:
+        prompt_parts.append(
+            "The farmer uploaded a crop leaf photo. Please diagnose any visible disease or pest "
+            "using the Sri Lanka DOA manuals and give practical advice."
         )
 
-    reply_text = (interaction.output_text or "").strip()
+    parts.append(types.Part.from_text(text=" ".join(prompt_parts)))
+    response = client.models.generate_content(
+        model=MODEL_ID,
+        contents=parts,
+        config=types.GenerateContentConfig(system_instruction=system_instruction),
+    )
+
+    reply_text = (response.text or "").strip()
     if not reply_text:
         reply_text = "No response text was returned by the model. Please try again."
-    return reply_text, interaction.id
+    return reply_text, None

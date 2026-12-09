@@ -30,10 +30,12 @@ from gemini_service import (
     get_client,
 )
 from i18n import CROPS, LANGUAGES, get_text
+from stt_service import transcribe_speech
 from tts_service import synthesize_speech
 
 BASE_DIR = Path(__file__).resolve().parent
 DOCS_DIR = BASE_DIR / "docs"
+AUTH_BG_PATH = BASE_DIR / "assets" / "auth_bg.jpg"
 LOGO_CANDIDATES = (
     BASE_DIR / "assets" / "logo.png",
     BASE_DIR / "assets" / "logo.jpg",
@@ -51,7 +53,7 @@ init_db()
 
 st.set_page_config(
     page_title="Hela Govi | හෙළ ගොවි | ஹெல கொவி",
-    page_icon="🌾",
+    page_icon=":material/agriculture:",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -274,12 +276,13 @@ CUSTOM_CSS = """
     }
 
     /* Input & auth cards */
-    div[data-testid="stVerticalBlockBorderWrapper"] {
-        background: #ffffff;
+    .st-key-leaf_card,
+    .st-key-voice_card {
+        background: #ffffff !important;
         border: 1px solid #dbe7d5 !important;
         border-radius: 18px !important;
-        box-shadow: 0 6px 20px rgba(24, 72, 34, 0.06);
-        padding: 0.35rem 0.25rem;
+        box-shadow: 0 6px 20px rgba(24, 72, 34, 0.06) !important;
+        padding: 0.45rem 0.45rem;
     }
     .hela-card-header {
         display: flex;
@@ -406,6 +409,15 @@ def _find_logo_data_uri() -> str | None:
     return None
 
 
+@st.cache_data(show_spinner=False)
+def _load_auth_bg_data_uri() -> str | None:
+    """Return a cached base64 data URI for the farm/paddy auth background."""
+    if not AUTH_BG_PATH.is_file():
+        return None
+    encoded = base64.b64encode(AUTH_BG_PATH.read_bytes()).decode("ascii")
+    return f"data:image/jpeg;base64,{encoded}"
+
+
 def _init_state() -> None:
     defaults = {
         "auth_status": "landing",  # "landing" | "guest" | "authenticated"
@@ -421,6 +433,8 @@ def _init_state() -> None:
         "last_sent_audio_hash": None,
         "last_sent_image_hash": None,
         "photo_cleared_hash": None,
+        "voice_transcript": None,
+        "voice_transcript_key": None,
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -472,10 +486,34 @@ def _logout_to_landing() -> None:
     _reset_chat()
 
 
+def _transcribe_recording(
+    audio_bytes: bytes,
+    lang_code: str,
+    api_key: str,
+    audio_mime_type: str,
+) -> str:
+    recording_key = f"{lang_code}:{audio_mime_type}:{_bytes_hash(audio_bytes)}"
+    if (
+        st.session_state.voice_transcript_key == recording_key
+        and st.session_state.voice_transcript is not None
+    ):
+        return st.session_state.voice_transcript
+
+    transcript = transcribe_speech(
+        audio_bytes,
+        lang_code,
+        api_key=api_key,
+        audio_mime_type=audio_mime_type,
+    )
+    st.session_state.voice_transcript = transcript
+    st.session_state.voice_transcript_key = recording_key
+    return transcript
+
+
 def _ensure_manuals_synced(api_key: str) -> list[dict[str, str]]:
     if st.session_state.synced_docs:
         return st.session_state.synced_docs
-    client = get_client(api_key)
+    client = get_client(api_key, timeout_ms=45_000)
     docs = ensure_pdfs_uploaded(client, DOCS_DIR, st.session_state.uploaded_files_cache)
     st.session_state.synced_docs = docs
     return docs
@@ -563,6 +601,16 @@ def _submit_turn(
         st.warning(get_text(lang_code, "need_input_warning"))
         return
 
+    audio_for_model = None
+    if audio_bytes:
+        try:
+            transcript = _transcribe_recording(audio_bytes, lang_code, api_key, audio_mime)
+        except Exception as exc:
+            st.error(get_text(lang_code, "speech_test_transcribe_error").format(err=exc))
+            audio_for_model = audio_bytes
+        else:
+            user_text = " ".join(part for part in (user_text.strip(), transcript) if part)
+
     display_text = user_text.strip()
     if not display_text:
         labels = []
@@ -572,6 +620,15 @@ def _submit_turn(
             labels.append(get_text(lang_code, "voice_only_label"))
         display_text = " ".join(labels)
 
+    conversation_history = [
+        {"role": message["role"], "text": message.get("text", "")}
+        for message in st.session_state.messages
+        if message.get("text")
+        and not (
+            message["role"] == "assistant"
+            and message["text"].startswith("Error:")
+        )
+    ]
     user_msg = {
         "role": "user",
         "text": display_text,
@@ -584,7 +641,7 @@ def _submit_turn(
     with st.spinner(get_text(lang_code, "analyzing")):
         try:
             docs = _ensure_manuals_synced(api_key)
-            client = get_client(api_key)
+            client = get_client(api_key, timeout_ms=45_000)
             reply_text, new_interaction_id = ask_hela_govi(
                 client,
                 lang_code=lang_code,
@@ -593,9 +650,9 @@ def _submit_turn(
                 user_text=user_text,
                 image_bytes=image_bytes,
                 image_mime_type=image_mime,
-                audio_bytes=audio_bytes,
+                audio_bytes=audio_for_model,
                 audio_mime_type=audio_mime,
-                previous_interaction_id=st.session_state.interaction_id,
+                conversation_history=conversation_history,
             )
             st.session_state.interaction_id = new_interaction_id
         except Exception as exc:
@@ -644,60 +701,136 @@ def _render_hero_banner(lang_code: str, logo_data_uri: str | None, pills: list[s
             f'<div class="hela-logo-slot has-img"><img src="{logo_data_uri}" alt="Hela Govi Logo" /></div>'
         )
     else:
-        hero_logo_html = '<div class="hela-logo-slot" title="App Logo">🌾</div>'
+        hero_logo_html = '<div class="hela-logo-slot" title="Hela Govi">HG</div>'
 
     pills_html = ""
     if pills:
         inner = "".join(f'<span class="hela-pill">{html.escape(p)}</span>' for p in pills)
         pills_html = f'<div class="hela-pill-row">{inner}</div>'
 
+    hero_html = (
+        f'<div class="hela-hero">{hero_logo_html}'
+        f'<div class="hela-hero-body">'
+        f'<h1>{html.escape(get_text(lang_code, "app_title"))}</h1>'
+        f'{pills_html}</div></div>'
+    )
+    st.markdown(hero_html, unsafe_allow_html=True)
+
+
+def _render_auth_page(logo_data_uri: str | None) -> None:
+    # Keep the authentication cards visible over the fixed paddy-field background.
+    bg_uri = _load_auth_bg_data_uri()
+    lang_code = st.session_state.lang_code
+
+    bg_css = ""
+    if bg_uri:
+        bg_css = f"""
+        .stApp {{
+            background: #0d2b16 !important;
+            position: relative;
+            min-height: 100vh !important;
+        }}
+        .stApp::before {{
+            content: "";
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            background-image: url("{bg_uri}");
+            background-size: cover;
+            background-position: center center;
+            animation: helaBgSlideshow 24s ease-out infinite alternate;
+            will-change: transform;
+        }}
+        .stApp::after {{
+            content: "";
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            background: linear-gradient(180deg, rgba(8, 28, 14, 0.14) 0%, rgba(8, 28, 14, 0.34) 60%, rgba(8, 28, 14, 0.52) 100%);
+        }}
+        header[data-testid="stHeader"] {{
+            background: transparent !important;
+        }}
+        @keyframes helaBgSlideshow {{
+            0% {{ transform: scale(1) translate3d(0, 0, 0); }}
+            100% {{ transform: scale(1.08) translate3d(-1.2%, -0.8%, 0); }}
+        }}
+        """
+
     st.markdown(
         f"""
-        <div class="hela-hero">
-            {hero_logo_html}
-            <div class="hela-hero-body">
-                <h1>{html.escape(get_text(lang_code, 'app_title'))}</h1>
-                <p>{html.escape(get_text(lang_code, 'app_subtitle'))}</p>
-                {pills_html}
-            </div>
-        </div>
+        <style>
+            section[data-testid='stSidebar'] {{ display: none; }}
+            {bg_css}
+            div[data-testid="stAppViewContainer"] {{
+                z-index: 2;
+                min-height: 100vh;
+            }}
+            main[data-testid="stMain"] {{
+                position: relative;
+                z-index: 2;
+            }}
+            div[data-testid="stMainBlockContainer"] {{
+                position: relative;
+                z-index: 2;
+            }}
+            .st-key-auth_lang_card,
+            .st-key-auth_main_card,
+            .st-key-auth_guest_card {{
+                background: rgba(255, 255, 255, 0.97) !important;
+                border: 1px solid rgba(255, 255, 255, 0.92) !important;
+                border-radius: 20px !important;
+                box-shadow: 0 18px 44px rgba(8, 28, 14, 0.34) !important;
+                padding: 0.45rem 0.55rem !important;
+            }}
+            .st-key-auth_lang_card label,
+            .st-key-auth_main_card label,
+            .st-key-auth_main_card [data-baseweb="tab"] {{
+                color: #163d24 !important;
+            }}
+            .hela-hero {{
+                padding: 0.8rem 1.25rem;
+                margin-bottom: 0.7rem;
+            }}
+            .hela-hero h1 {{
+                font-size: 1.55rem;
+            }}
+            .hela-hero p {{
+                margin: 0.2rem 0 0;
+            }}
+        </style>
         """,
         unsafe_allow_html=True,
     )
 
-
-def _render_auth_page(logo_data_uri: str | None) -> None:
-    # Hide empty sidebar on the landing/auth page for a clean welcome screen.
-    st.markdown(
-        "<style>section[data-testid='stSidebar']{display:none;}</style>",
-        unsafe_allow_html=True,
-    )
-
-    top_spacer, lang_col = st.columns([3, 1.3])
-    with lang_col:
-        lang_keys = list(LANGUAGES.keys())
-        chosen_lang = st.selectbox(
-            get_text(st.session_state.lang_code, "language_label"),
-            options=lang_keys,
-            index=lang_keys.index(st.session_state.lang_code),
-            format_func=lambda k: LANGUAGES[k]["label"],
-            key="auth_lang_select",
-        )
-        if chosen_lang != st.session_state.lang_code:
-            st.session_state.lang_code = chosen_lang
-            st.rerun()
-
+    hero_col, lang_col = st.columns([3.8, 1.4], gap="medium")
     lang_code = st.session_state.lang_code
-    _render_hero_banner(lang_code, logo_data_uri)
+    with hero_col:
+        _render_hero_banner(lang_code, logo_data_uri)
+
+    with lang_col:
+        with st.container(border=True, key="auth_lang_card"):
+            lang_keys = list(LANGUAGES.keys())
+            chosen_lang = st.selectbox(
+                get_text(st.session_state.lang_code, "language_label"),
+                options=lang_keys,
+                index=lang_keys.index(st.session_state.lang_code),
+                format_func=lambda k: LANGUAGES[k]["label"],
+                key="auth_lang_select",
+            )
+            if chosen_lang != st.session_state.lang_code:
+                st.session_state.lang_code = chosen_lang
+                st.rerun()
 
     auth_col, guest_col = st.columns([1.35, 1], gap="large")
 
     with auth_col:
-        with st.container(border=True):
+        with st.container(border=True, key="auth_main_card"):
             st.markdown(
                 f"""
                 <div class="hela-card-header">
-                    <div class="hela-card-icon">🧑‍🌾</div>
                     <div class="hela-card-title">{html.escape(get_text(lang_code, 'auth_welcome'))}</div>
                 </div>
                 <p class="hela-card-tip">{html.escape(get_text(lang_code, 'auth_subtitle'))}</p>
@@ -745,13 +878,6 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
                         get_text(lang_code, "auth_identifier_label"),
                         placeholder=get_text(lang_code, "auth_identifier_placeholder"),
                     )
-                    crop_keys = list(CROPS.keys())
-                    default_crop = st.selectbox(
-                        get_text(lang_code, "crop_label"),
-                        options=crop_keys,
-                        index=crop_keys.index(st.session_state.crop_key),
-                        format_func=lambda k: f"{CROPS[k]['icon']} {CROPS[k][lang_code]}",
-                    )
                     pw1 = st.text_input(
                         get_text(lang_code, "auth_password_label"),
                         type="password",
@@ -777,7 +903,7 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
                                 identifier=identifier_up,
                                 password=pw1,
                                 preferred_lang=lang_code,
-                                preferred_crop=default_crop,
+                                preferred_crop="paddy",
                             )
                             _enter_authenticated_session(new_user)
                             st.rerun()
@@ -791,18 +917,18 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
                                 st.error(get_text(lang_code, "auth_err_missing"))
 
     with guest_col:
-        with st.container(border=True):
+        with st.container(border=True, key="auth_guest_card"):
             st.markdown(
                 f"""
                 <div class="hela-guest-panel">
-                    <h3>🌿 {html.escape(get_text(lang_code, 'guest_card_title'))}</h3>
+                    <h3>{html.escape(get_text(lang_code, 'guest_card_title'))}</h3>
                     <p>{html.escape(get_text(lang_code, 'guest_card_body'))}</p>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
             if st.button(
-                f"🚀 {get_text(lang_code, 'guest_btn')}",
+                get_text(lang_code, "guest_btn"),
                 type="secondary",
                 use_container_width=True,
                 key="enter_guest_btn",
@@ -818,7 +944,7 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
             st.markdown(
                 f"""
                 <div class="hela-guide-box">
-                    <h4>🌱 {html.escape(get_text(lang_code, 'guide_title'))}</h4>
+                    <h4>{html.escape(get_text(lang_code, 'guide_title'))}</h4>
                     {steps_html}
                 </div>
                 """,
@@ -839,7 +965,7 @@ with st.sidebar:
     side_badge_html = (
         f'<img src="{logo_data_uri}" alt="Hela Govi Logo" />'
         if logo_data_uri
-        else "🌾"
+        else "HG"
     )
     st.markdown(
         f"""
@@ -863,12 +989,12 @@ with st.sidebar:
             f"""
             <div class="hela-account-box">
                 <div class="hela-account-label">{html.escape(get_text(lang_code, 'signed_in_as'))}</div>
-                <div class="hela-account-name">🧑‍🌾 {html.escape(user['full_name'])}</div>
+                <div class="hela-account-name">{html.escape(user['full_name'])}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        if st.button(f"🚪 {get_text(lang_code, 'logout_btn')}", use_container_width=True):
+        if st.button(get_text(lang_code, "logout_btn"), use_container_width=True):
             _logout_to_landing()
             st.rerun()
     else:
@@ -876,12 +1002,12 @@ with st.sidebar:
             f"""
             <div class="hela-account-box guest">
                 <div class="hela-account-label">{html.escape(get_text(lang_code, 'guest_badge_title'))}</div>
-                <div class="hela-account-note">🔒 {html.escape(get_text(lang_code, 'guest_badge_note'))}</div>
+                <div class="hela-account-note">{html.escape(get_text(lang_code, 'guest_badge_note'))}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        if st.button(f"🔑 {get_text(lang_code, 'guest_signin_cta')}", use_container_width=True):
+        if st.button(get_text(lang_code, "guest_signin_cta"), use_container_width=True):
             _logout_to_landing()
             st.rerun()
 
@@ -911,7 +1037,7 @@ with st.sidebar:
         get_text(lang_code, "crop_label"),
         options=crop_keys,
         index=crop_keys.index(st.session_state.crop_key),
-        format_func=lambda k: f"{CROPS[k]['icon']} {CROPS[k][lang_code]}",
+        format_func=lambda k: CROPS[k][lang_code],
     )
     if selected_crop != st.session_state.crop_key:
         st.session_state.crop_key = selected_crop
@@ -923,24 +1049,23 @@ with st.sidebar:
             )
             st.session_state.current_user["preferred_crop"] = selected_crop
 
-    if st.button(f"🔄 {get_text(lang_code, 'new_chat_btn')}", use_container_width=True):
+    if st.button(get_text(lang_code, "new_chat_btn"), use_container_width=True):
         _reset_chat()
         st.rerun()
 
     if is_logged_in:
         st.divider()
-        st.subheader(f"🗂️ {get_text(lang_code, 'saved_chats_title')}")
+        st.subheader(get_text(lang_code, "saved_chats_title"))
         saved_convs = list_conversations(st.session_state.current_user["id"])
         if not saved_convs:
             st.caption(get_text(lang_code, "no_saved_chats"))
         else:
             for conv in saved_convs:
-                crop_icon = CROPS.get(conv["crop_key"], CROPS["paddy"])["icon"]
                 is_active = conv["id"] == st.session_state.active_conversation_id
                 c_btn, c_del = st.columns([4.5, 1])
                 with c_btn:
                     if st.button(
-                        f"{crop_icon} {conv['title']}",
+                        conv["title"],
                         key=f"open_conv_{conv['id']}",
                         type="primary" if is_active else "secondary",
                         use_container_width=True,
@@ -958,7 +1083,10 @@ with st.sidebar:
                                 st.session_state.lang_code = loaded_conv["lang_code"]
                             st.rerun()
                 with c_del:
-                    if st.button("🗑️", key=f"del_conv_{conv['id']}"):
+                    if st.button(
+                        get_text(lang_code, "delete_chat_btn"),
+                        key=f"del_conv_{conv['id']}",
+                    ):
                         delete_conversation(conv["id"], st.session_state.current_user["id"])
                         if st.session_state.active_conversation_id == conv["id"]:
                             _reset_chat()
@@ -972,7 +1100,7 @@ with st.sidebar:
     st.markdown(
         f"""
         <div class="hela-guide-box">
-            <h4>🌱 {html.escape(get_text(lang_code, 'guide_title'))}</h4>
+            <h4>{html.escape(get_text(lang_code, 'guide_title'))}</h4>
             {steps_html}
         </div>
         """,
@@ -983,18 +1111,18 @@ with st.sidebar:
 # --- Main Hero Banner with Logo Placeholder ---
 lang_code = st.session_state.lang_code
 crop_key = st.session_state.crop_key
-crop_display = f"{CROPS[crop_key]['icon']} {CROPS[crop_key][lang_code]}"
+crop_display = CROPS[crop_key][lang_code]
 lang_badge = LANGUAGES[lang_code]["short_label"]
 mode_pill = (
-    f"🧑‍🌾 {st.session_state.current_user['full_name']}"
+    st.session_state.current_user["full_name"]
     if st.session_state.auth_status == "authenticated" and st.session_state.current_user
-    else f"🔒 {get_text(lang_code, 'guest_badge_title')}"
+    else get_text(lang_code, "guest_badge_title")
 )
 
 _render_hero_banner(
     lang_code,
     logo_data_uri,
-    pills=[crop_display, f"🗣️ {lang_badge}", mode_pill],
+    pills=[crop_display, lang_badge, mode_pill],
 )
 
 if not effective_api_key:
@@ -1007,11 +1135,10 @@ active_image_bytes: bytes | None = None
 active_image_mime = "image/jpeg"
 
 with col_photo:
-    with st.container(border=True):
+    with st.container(border=True, key="leaf_card"):
         st.markdown(
             f"""
             <div class="hela-card-header">
-                <div class="hela-card-icon">📷</div>
                 <div class="hela-card-title">{html.escape(get_text(lang_code, 'leaf_section'))}</div>
             </div>
             <p class="hela-card-tip">{html.escape(get_text(lang_code, 'leaf_tip'))}</p>
@@ -1019,27 +1146,22 @@ with col_photo:
             unsafe_allow_html=True,
         )
 
-        mode_col_up, mode_col_cam = st.columns(2)
-        with mode_col_up:
-            if st.button(
-                f"🖼️ {get_text(lang_code, 'tab_upload')}",
-                key="mode_upload_btn",
-                type="primary" if st.session_state.leaf_mode == "upload" else "secondary",
-                use_container_width=True,
-            ):
-                if st.session_state.leaf_mode != "upload":
-                    st.session_state.leaf_mode = "upload"
-                    st.rerun()
-        with mode_col_cam:
-            if st.button(
-                f"📸 {get_text(lang_code, 'tab_camera')}",
-                key="mode_camera_btn",
-                type="primary" if st.session_state.leaf_mode == "camera" else "secondary",
-                use_container_width=True,
-            ):
-                if st.session_state.leaf_mode != "camera":
-                    st.session_state.leaf_mode = "camera"
-                    st.rerun()
+        selected_leaf_mode = st.radio(
+            get_text(lang_code, "leaf_section"),
+            options=["upload", "camera"],
+            index=0 if st.session_state.leaf_mode == "upload" else 1,
+            format_func=lambda m: (
+                get_text(lang_code, "tab_upload")
+                if m == "upload"
+                else get_text(lang_code, "tab_camera")
+            ),
+            horizontal=True,
+            label_visibility="collapsed",
+            key="leaf_mode_radio",
+        )
+        if selected_leaf_mode != st.session_state.leaf_mode:
+            st.session_state.leaf_mode = selected_leaf_mode
+            st.rerun()
 
         uploaded_img = None
         camera_img = None
@@ -1057,7 +1179,7 @@ with col_photo:
                 key="leaf_file_uploader",
             )
             st.markdown(
-                f'<div class="hela-cam-note">🔒 {html.escape(get_text(lang_code, "camera_hint"))}</div>',
+                f'<div class="hela-cam-note">{html.escape(get_text(lang_code, "camera_hint"))}</div>',
                 unsafe_allow_html=True,
             )
 
@@ -1072,7 +1194,7 @@ with col_photo:
                 active_image_mime = _detect_mime(chosen_img, "image/jpeg")
                 st.image(active_image_bytes, use_container_width=True)
                 st.success(get_text(lang_code, "photo_ready"))
-                if st.button(f"🗑️ {get_text(lang_code, 'clear_photo')}", key="clear_photo_btn"):
+                if st.button(get_text(lang_code, "clear_photo"), key="clear_photo_btn"):
                     st.session_state.photo_cleared_hash = img_hash
                     st.rerun()
 
@@ -1080,11 +1202,10 @@ active_audio_bytes: bytes | None = None
 active_audio_mime = "audio/wav"
 
 with col_voice:
-    with st.container(border=True):
+    with st.container(border=True, key="voice_card"):
         st.markdown(
             f"""
             <div class="hela-card-header">
-                <div class="hela-card-icon">🎙️</div>
                 <div class="hela-card-title">{html.escape(get_text(lang_code, 'voice_section'))}</div>
             </div>
             <p class="hela-card-tip">{html.escape(get_text(lang_code, 'voice_tip'))}</p>
@@ -1099,13 +1220,66 @@ with col_voice:
             active_audio_bytes = recorded_audio.getvalue()
             active_audio_mime = _detect_mime(recorded_audio, "audio/wav")
             st.success(get_text(lang_code, "voice_ready"))
+            if effective_api_key:
+                try:
+                    with st.spinner(get_text(lang_code, "transcribing")):
+                        transcript = _transcribe_recording(
+                            active_audio_bytes,
+                            lang_code,
+                            effective_api_key,
+                            active_audio_mime,
+                        )
+                except Exception as exc:
+                    st.error(get_text(lang_code, "speech_test_transcribe_error").format(err=exc))
+                else:
+                    st.markdown(f"**{get_text(lang_code, 'voice_transcript_label')}**")
+                    st.write(transcript)
+            else:
+                st.error(get_text(lang_code, "api_key_missing"))
+
+        with st.expander(get_text(lang_code, "speech_test_title")):
+            st.caption(get_text(lang_code, "speech_test_help"))
+            if st.button(
+                get_text(lang_code, "speech_test_stt_btn"),
+                key="speech_test_stt_btn",
+                disabled=active_audio_bytes is None or not effective_api_key,
+                use_container_width=True,
+            ):
+                try:
+                    transcript = _transcribe_recording(
+                        active_audio_bytes,
+                        lang_code,
+                        effective_api_key,
+                        active_audio_mime,
+                    )
+                except Exception as exc:
+                    st.error(get_text(lang_code, "speech_test_transcribe_error").format(err=exc))
+                else:
+                    st.success(get_text(lang_code, "speech_test_transcribe_success"))
+                    st.write(transcript)
+
+            test_text = st.text_area(
+                get_text(lang_code, "speech_test_text_label"),
+                value=get_text(lang_code, "speech_test_text"),
+                key=f"speech_test_text_{lang_code}",
+            )
+            if st.button(
+                get_text(lang_code, "speech_test_tts_btn"),
+                key="speech_test_tts_btn",
+                use_container_width=True,
+            ):
+                try:
+                    test_audio = synthesize_speech(test_text, lang_code)
+                except Exception as exc:
+                    st.error(get_text(lang_code, "speech_test_tts_error").format(err=exc))
+                else:
+                    st.audio(test_audio, format="audio/mp3")
 
         st.write("")
         send_media_clicked = st.button(
-            f"🌿 {get_text(lang_code, 'send_media_btn')}",
+            get_text(lang_code, "send_media_btn"),
             type="primary",
             use_container_width=True,
-            disabled=(active_image_bytes is None and active_audio_bytes is None),
         )
 
 if send_media_clicked:
@@ -1123,7 +1297,7 @@ if send_media_clicked:
 
 # --- Chatbot Mode ---
 st.markdown(
-    f'<div class="hela-chat-heading">💬 {html.escape(get_text(lang_code, "chat_section_title"))}</div>',
+    f'<div class="hela-chat-heading">{html.escape(get_text(lang_code, "chat_section_title"))}</div>',
     unsafe_allow_html=True,
 )
 
@@ -1131,7 +1305,7 @@ if not st.session_state.messages:
     st.markdown(
         f"""
         <div class="hela-welcome-card">
-            <h3>🌾 {html.escape(get_text(lang_code, 'welcome_title'))}</h3>
+            <h3>{html.escape(get_text(lang_code, 'welcome_title'))}</h3>
             <p>{html.escape(get_text(lang_code, 'welcome_body'))}</p>
         </div>
         """,
@@ -1142,7 +1316,7 @@ if not st.session_state.messages:
     chip_cols = st.columns(len(quick_prompts))
     for idx, prompt_text in enumerate(quick_prompts):
         with chip_cols[idx]:
-            if st.button(f"✨ {prompt_text}", key=f"quick_prompt_{idx}", use_container_width=True):
+            if st.button(prompt_text, key=f"quick_prompt_{idx}", use_container_width=True):
                 img_to_send = (
                     active_image_bytes
                     if _bytes_hash(active_image_bytes) != st.session_state.last_sent_image_hash
@@ -1166,8 +1340,7 @@ if not st.session_state.messages:
                 st.rerun()
 
 for msg in st.session_state.messages:
-    avatar = "🧑‍🌾" if msg["role"] == "user" else "🌾"
-    with st.chat_message(msg["role"], avatar=avatar):
+    with st.chat_message(msg["role"]):
         if msg["role"] == "user":
             if msg.get("image_bytes"):
                 st.image(msg["image_bytes"], width=240)
@@ -1178,7 +1351,7 @@ for msg in st.session_state.messages:
         else:
             st.write(msg["text"])
             if msg.get("tts_bytes"):
-                st.caption(f"🔊 {get_text(lang_code, 'tts_caption')}")
+                st.caption(get_text(lang_code, "tts_caption"))
                 st.audio(msg["tts_bytes"], format="audio/mp3")
             elif msg.get("tts_error"):
                 st.warning(get_text(lang_code, "tts_error").format(err=msg["tts_error"]))
