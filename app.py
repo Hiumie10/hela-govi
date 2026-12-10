@@ -44,6 +44,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DOCS_DIR = BASE_DIR / "docs"
 AUTH_BG_PATH = BASE_DIR / "assets" / "auth_bg.jpg"
 LOGO_CANDIDATES = (
+    BASE_DIR / "hela_govi_logo.jpg",
     BASE_DIR / "assets" / "logo.png",
     BASE_DIR / "assets" / "logo.jpg",
     BASE_DIR / "assets" / "logo.jpeg",
@@ -103,7 +104,10 @@ init_db()
 
 st.set_page_config(
     page_title="Hela Govi | හෙළ ගොවි | ஹெல கொவி",
-    page_icon=":material/agriculture:",
+    page_icon=next(
+        (str(path) for path in LOGO_CANDIDATES if path.is_file()),
+        ":material/agriculture:",
+    ),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -478,13 +482,29 @@ CUSTOM_CSS = """
         outline: none;
     }
     .hela-home-brand {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
         color: #174b35;
         font-size: 1.45rem;
         font-weight: 800;
         letter-spacing: -0.04em;
         white-space: nowrap;
     }
-    .hela-home-brand span {
+    .hela-home-brand-logo {
+        width: 46px;
+        height: 46px;
+        flex-shrink: 0;
+        object-fit: contain;
+        border: 1px solid #e6e9df;
+        border-radius: 12px;
+        background: #ffffff;
+        padding: 2px;
+    }
+    .hela-home-brand-mark {
+        font-size: 1.8rem;
+    }
+    .hela-home-brand-name b {
         color: #f2a21b;
     }
     .hela-home-hero {
@@ -832,10 +852,15 @@ def _logout_to_landing() -> None:
     _reset_chat()
 
 
-def _render_home_sidebar() -> None:
+def _render_home_sidebar(logo_data_uri: str | None) -> None:
+    side_badge_html = (
+        f'<img src="{logo_data_uri}" alt="Hela Govi logo" />'
+        if logo_data_uri
+        else "HG"
+    )
     with st.sidebar:
         st.markdown(
-            '<div class="hela-side-brand"><div class="hela-side-badge">HG</div>'
+            f'<div class="hela-side-brand"><div class="hela-side-badge">{side_badge_html}</div>'
             '<div><div class="hela-side-title">Hela Govi</div>'
             '<div class="hela-side-sub">හෙළ ගොවි • ஹெல கொவி</div></div></div>',
             unsafe_allow_html=True,
@@ -1086,12 +1111,18 @@ def _render_home_feature(feature: str, lang_code: str) -> None:
         st.info(get_home_text(lang_code, "environment_note"))
 
 
-def _render_home_page() -> None:
+def _render_home_page(logo_data_uri: str | None) -> None:
     lang_code = st.session_state.lang_code
     text = lambda key: html.escape(get_home_text(lang_code, key))
+    brand_logo_html = (
+        f'<img class="hela-home-brand-logo" src="{logo_data_uri}" alt="Hela Govi logo" />'
+        if logo_data_uri
+        else '<span class="hela-home-brand-mark" aria-hidden="true">🌾</span>'
+    )
     st.markdown(
         '<nav class="hela-home-nav">'
-        '<div class="hela-home-brand">🌾 Hela Govi <span>AI</span></div>'
+        f'<div class="hela-home-brand">{brand_logo_html}'
+        '<span class="hela-home-brand-name">Hela Govi <b>AI</b></span></div>'
         '<div class="hela-home-nav-links">'
         f'<a href="#features">{text("nav_features")}</a>'
         f'<a href="#analytics">{text("nav_analytics")}</a>'
@@ -1725,8 +1756,8 @@ effective_api_key = os.getenv("GEMINI_API_KEY", "").strip()
 logo_data_uri = _find_logo_data_uri()
 
 if st.session_state.auth_status == "home":
-    _render_home_sidebar()
-    _render_home_page()
+    _render_home_sidebar(logo_data_uri)
+    _render_home_page(logo_data_uri)
     st.stop()
 
 if st.session_state.auth_status == "landing":
