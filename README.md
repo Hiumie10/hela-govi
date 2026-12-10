@@ -1,6 +1,17 @@
 # Hela Govi
 
-Hela Govi is a Streamlit crop-advice app with account sign-in, guest access, and voice support.
+Hela Govi is a Streamlit crop-advice app with a public home page, account sign-in, guest access, and voice support.
+
+## Home page features
+
+- AI-assisted crop advice for paddy, chilli, and tea, using a leaf scan/photo, recorded voice question, or typed question.
+- Crop library with the three crops currently configured in the app.
+- Live current conditions and a three-day forecast for Sri Lanka's 25 districts, provided by [Open-Meteo](https://open-meteo.com/). Weather requires an internet connection.
+- Farming notices with downloadable local Department of Agriculture and Tea Research Institute references.
+- Eco-farming reminders for soil, water, and beneficial-insect care.
+- Sinhala, Tamil, and English language options.
+
+AI advice requires an internet connection and a configured `GEMINI_API_KEY`. Offline chilli disease detection is planned and will only work after a trained model is provided and integrated; it is not available yet. The app has no validated AI-accuracy benchmark. Weather is a forecast aid, not a substitute for official warnings.
 
 ## Run locally
 

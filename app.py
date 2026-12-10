@@ -5,9 +5,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import json
 import mimetypes
 import os
 from pathlib import Path
+from typing import Any
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from dotenv import load_dotenv
 import streamlit as st
@@ -29,7 +34,7 @@ from gemini_service import (
     ensure_pdfs_uploaded,
     get_client,
 )
-from i18n import CROPS, LANGUAGES, get_text
+from i18n import CROPS, LANGUAGES, get_home_text, get_text
 from stt_service import transcribe_speech
 from tts_service import synthesize_speech
 
@@ -46,6 +51,49 @@ LOGO_CANDIDATES = (
     BASE_DIR / "logo.jpg",
     BASE_DIR / "logo.webp",
     BASE_DIR / "logo.svg",
+)
+
+DISTRICT_LOCATIONS = {
+    "Ampara": (7.2975, 81.6820),
+    "Anuradhapura": (8.3114, 80.4037),
+    "Badulla": (6.9934, 81.0550),
+    "Batticaloa": (7.7170, 81.7000),
+    "Colombo": (6.9271, 79.8612),
+    "Galle": (6.0535, 80.2210),
+    "Gampaha": (7.0873, 80.0144),
+    "Hambantota": (6.1429, 81.1212),
+    "Jaffna": (9.6615, 80.0255),
+    "Kalutara": (6.5854, 79.9607),
+    "Kandy": (7.2906, 80.6337),
+    "Kegalle": (7.2513, 80.3464),
+    "Kilinochchi": (9.3803, 80.3770),
+    "Kurunegala": (7.4863, 80.3623),
+    "Mannar": (8.9810, 79.9044),
+    "Matale": (7.4675, 80.6234),
+    "Matara": (5.9549, 80.5550),
+    "Monaragala": (6.8728, 81.3507),
+    "Mullaitivu": (9.2671, 80.8142),
+    "Nuwara Eliya": (6.9497, 80.7891),
+    "Polonnaruwa": (7.9403, 81.0188),
+    "Puttalam": (8.0362, 79.8283),
+    "Ratnapura": (6.7056, 80.3847),
+    "Trincomalee": (8.5874, 81.2152),
+    "Vavuniya": (8.7514, 80.4971),
+}
+
+DISEASE_TOPICS = (
+    "Rice blast",
+    "Bacterial leaf blight",
+    "Rice brown spot",
+    "Sheath blight",
+    "Chilli leaf curl",
+    "Chilli anthracnose",
+    "Chilli powdery mildew",
+    "Chilli bacterial wilt",
+    "Tea blister blight",
+    "Tea red rust",
+    "Tea grey blight",
+    "Tea mosquito bug damage",
 )
 
 load_dotenv(BASE_DIR / ".env", override=True)
@@ -393,6 +441,297 @@ CUSTOM_CSS = """
         filter: brightness(1.06);
         transform: translateY(-1px);
     }
+    .hela-home-nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.8rem 1rem;
+        border: 1px solid #e6e9df;
+        border-radius: 18px;
+        background: rgba(255, 253, 248, 0.92);
+        box-shadow: 0 6px 22px rgba(34, 73, 48, 0.07);
+        margin-bottom: 1.5rem;
+    }
+    .hela-home-nav-links {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: clamp(0.5rem, 2vw, 1.6rem);
+        flex-wrap: wrap;
+    }
+    .hela-home-nav a {
+        color: #315b43 !important;
+        text-decoration: none !important;
+        font-size: 0.91rem;
+        font-weight: 700;
+        padding: 0.55rem 0.7rem;
+        border-radius: 10px;
+        transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .hela-home-nav a:hover,
+    .hela-home-nav a:focus-visible {
+        color: #174b35 !important;
+        background: #eaf2e5;
+        outline: none;
+    }
+    .hela-home-brand {
+        color: #174b35;
+        font-size: 1.45rem;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        white-space: nowrap;
+    }
+    .hela-home-brand span {
+        color: #f2a21b;
+    }
+    .hela-home-hero {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr);
+        align-items: center;
+        gap: clamp(1.25rem, 3vw, 3rem);
+        padding: clamp(1.4rem, 5vw, 4rem);
+        min-height: 360px;
+        width: 100%;
+        box-sizing: border-box;
+        border-radius: 26px;
+        background: radial-gradient(ellipse at 78% 12%, rgba(216, 233, 203, 0.85) 0, transparent 33%),
+                    radial-gradient(ellipse at 0% 100%, rgba(247, 224, 172, 0.3) 0, transparent 34%),
+                    linear-gradient(135deg, #fffdf7 0%, #f4f8ef 100%);
+        border: 1px solid #e5ebdf;
+        margin-bottom: 1.5rem;
+    }
+    .hela-home-copy { min-width: 0; }
+    .hela-home-kicker {
+        color: #378461;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        font-size: 0.9rem;
+    }
+    .hela-home-hero h1 {
+        color: #174b35;
+        font-family: Georgia, serif;
+        font-size: clamp(2.1rem, 4.4vw, 3.8rem);
+        line-height: 1.06;
+        letter-spacing: -0.04em;
+        margin: 0.75rem 0;
+        overflow-wrap: normal;
+        word-break: normal;
+    }
+    .hela-home-hero h1 span { color: #db9516; }
+    .hela-home-hero p {
+        color: #52665a;
+        font-size: 1.05rem;
+        line-height: 1.7;
+        max-width: 650px;
+    }
+    .hela-live-card {
+        min-width: 0;
+        color: #fff;
+        background: linear-gradient(145deg, #164b36, #286e4c);
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 22px;
+        padding: clamp(1rem, 2vw, 1.5rem);
+        box-shadow: 0 20px 48px rgba(23, 75, 53, 0.2);
+    }
+    .hela-live-card h3 { color: #fff; margin: 0 0 1rem; }
+    .hela-live-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.75rem 0.85rem;
+        border-radius: 14px;
+        background: rgba(255,255,255,0.13);
+        margin-top: 0.55rem;
+    }
+    .hela-live-row span { font-size: 0.9rem; }
+    .hela-live-row strong { font-size: 1.15rem; }
+    .hela-home-section-title {
+        color: #174b35;
+        font-family: Georgia, serif;
+        font-size: 2rem;
+        margin: 2rem 0 0.35rem;
+    }
+    .hela-home-muted { color: #637268; margin-bottom: 1rem; }
+    .hela-stat-strip {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        background: linear-gradient(110deg, #174b35 0%, #1c5a3f 58%, #315c3f 100%);
+        border-radius: 18px;
+        color: #fff;
+        padding: 1rem 0.35rem;
+        margin: 1.5rem 0 2.2rem;
+        box-shadow: 0 12px 30px rgba(23, 75, 53, 0.14);
+    }
+    .hela-stat {
+        text-align: center;
+        padding: 0.35rem 0.25rem;
+        border-right: 1px solid rgba(255,255,255,0.15);
+    }
+    .hela-stat:last-child { border-right: 0; }
+    .hela-stat strong {
+        color: #f2a21b;
+        display: block;
+        font-family: Georgia, serif;
+        font-size: clamp(1.25rem, 2vw, 1.8rem);
+        line-height: 1.1;
+    }
+    .hela-stat span {
+        color: #d3e1d8;
+        display: block;
+        font-size: clamp(0.64rem, 0.9vw, 0.78rem);
+        line-height: 1.3;
+        margin-top: 0.25rem;
+    }
+    .hela-feature-card {
+        min-height: 185px;
+        border: 1px solid #e5e9df;
+        background: #fffdf8;
+        border-radius: 18px;
+        padding: 1rem;
+    }
+    .hela-feature-card h3 { color: #174b35; margin: 0.35rem 0; font-size: 1.05rem; }
+    .hela-feature-card p { color: #5a695f; min-height: 3.3rem; font-size: 0.88rem; line-height: 1.5; }
+    .hela-process-panel {
+        position: relative;
+        overflow: hidden;
+        background:
+            radial-gradient(circle, rgba(226, 241, 220, 0.055) 0 15px, transparent 16px) 0 0 / 54px 54px,
+            linear-gradient(135deg, #123f30, #1d5b3e);
+        border-radius: 24px;
+        padding: clamp(1.4rem, 4vw, 2.5rem);
+        color: #fff;
+        box-shadow: 0 16px 38px rgba(20, 67, 45, 0.18);
+        margin: 1.25rem 0 2rem;
+    }
+    .hela-process-panel h2 { color: #fff; margin: 0; }
+    .hela-process-panel > p { color: #d6e5d8; }
+    .hela-process-grid {
+        position: relative;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.75rem;
+        margin-top: 2rem;
+    }
+    .hela-process-grid::before {
+        content: "";
+        position: absolute;
+        top: 26px;
+        left: 12%;
+        right: 12%;
+        height: 2px;
+        background: linear-gradient(90deg, #d9a83b, #b9d77c, #d9a83b);
+        opacity: 0.8;
+    }
+    .hela-process-step {
+        position: relative;
+        z-index: 1;
+        text-align: center;
+        color: #d8e6db;
+        padding: 0 0.5rem;
+    }
+    .hela-process-node {
+        display: grid;
+        place-items: center;
+        width: 54px;
+        height: 54px;
+        margin: 0 auto 0.85rem;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #f4d276, #75a94b);
+        border: 5px solid #1b563b;
+        box-shadow: 0 0 0 1px rgba(234, 239, 191, 0.35);
+        font-size: 1.35rem;
+    }
+    .hela-process-step b { display: block; color: #fff; margin: 0.45rem 0; }
+    .hela-process-step p { font-size: 0.84rem; line-height: 1.5; margin: 0; }
+    .hela-offline-note {
+        padding: 0.85rem 1rem;
+        border: 1px solid #e8d9ad;
+        border-radius: 12px;
+        background: #fff8e4;
+        color: #66542e;
+        font-size: 0.86rem;
+    }
+    .hela-feature-card {
+        min-height: 190px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        border-color: #e3e8d9;
+        background: linear-gradient(150deg, #fffdf8, #f5f8ef);
+        transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+    .hela-feature-card:hover {
+        transform: translateY(-3px);
+        border-color: #b7cf9f;
+        box-shadow: 0 10px 24px rgba(37, 83, 49, 0.1);
+    }
+    .hela-feature-card p { min-height: 3.3rem; }
+    .hela-feature-icon {
+        display: grid;
+        place-items: center;
+        width: 46px;
+        height: 46px;
+        border-radius: 14px;
+        background: #e7f1df;
+        font-size: 1.45rem;
+    }
+    .hela-whatsapp-heading {
+        display: flex;
+        align-items: center;
+        gap: 0.85rem;
+        padding: 0.9rem 1.1rem;
+        margin: 0.8rem 0 0;
+        color: #fff;
+        background: linear-gradient(100deg, #145d49, #1b7659);
+        border-radius: 18px 18px 0 0;
+    }
+    .hela-whatsapp-mark {
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        background: #d9fdd3;
+        color: #146c52;
+        font-size: 1.25rem;
+    }
+    .hela-whatsapp-heading strong { display: block; }
+    .hela-whatsapp-heading small { color: #d4eee2; }
+    div[data-testid="stChatMessage"] {
+        padding: 0.65rem 0.8rem;
+        border-radius: 17px;
+        margin: 0.55rem 0;
+    }
+    div[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) {
+        background: #dff5d9;
+        border: 1px solid #cce8c5;
+        border-radius: 17px 5px 17px 17px;
+        margin-left: 12%;
+    }
+    div[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"]) {
+        background: #fff;
+        border: 1px solid #e7eadf;
+        border-radius: 5px 17px 17px 17px;
+        margin-right: 12%;
+        box-shadow: 0 3px 12px rgba(34, 73, 48, 0.045);
+    }
+    div[data-testid="stChatInput"] textarea {
+        border-radius: 18px !important;
+        border-color: #c9dbc6 !important;
+    }
+    @media (max-width: 760px) {
+        .hela-home-nav { align-items: flex-start; flex-direction: column; }
+        .hela-home-nav-links { justify-content: flex-start; }
+        .hela-home-hero { grid-template-columns: 1fr; }
+        .hela-home-hero h1 { font-size: clamp(2rem, 8vw, 3rem); }
+        .hela-live-card { max-width: none; }
+        .hela-stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .hela-stat:nth-child(2n) { border-right: 0; }
+        .hela-process-grid { grid-template-columns: 1fr 1fr; row-gap: 1.5rem; }
+        .hela-process-grid::before { display: none; }
+    }
 </style>
 """
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
@@ -420,7 +759,7 @@ def _load_auth_bg_data_uri() -> str | None:
 
 def _init_state() -> None:
     defaults = {
-        "auth_status": "landing",  # "landing" | "guest" | "authenticated"
+        "auth_status": "home",  # "home" | "landing" | "guest" | "authenticated"
         "current_user": None,
         "active_conversation_id": None,
         "lang_code": "si",
@@ -435,6 +774,7 @@ def _init_state() -> None:
         "photo_cleared_hash": None,
         "voice_transcript": None,
         "voice_transcript_key": None,
+        "home_feature": None,
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -481,9 +821,391 @@ def _enter_guest_session() -> None:
 
 
 def _logout_to_landing() -> None:
-    st.session_state.auth_status = "landing"
+    st.session_state.auth_status = "home"
     st.session_state.current_user = None
+    st.session_state.home_feature = None
     _reset_chat()
+
+
+def _render_home_sidebar() -> None:
+    with st.sidebar:
+        st.markdown(
+            '<div class="hela-side-brand"><div class="hela-side-badge">HG</div>'
+            '<div><div class="hela-side-title">Hela Govi</div>'
+            '<div class="hela-side-sub">හෙළ ගොවි • ஹெல கொவி</div></div></div>',
+            unsafe_allow_html=True,
+        )
+        lang_keys = list(LANGUAGES)
+        selected_lang = st.selectbox(
+            get_home_text(st.session_state.lang_code, "language_label"),
+            options=lang_keys,
+            index=lang_keys.index(st.session_state.lang_code),
+            format_func=lambda key: LANGUAGES[key]["label"],
+            key="home_language",
+        )
+        crop_keys = list(CROPS)
+        selected_crop = st.selectbox(
+            get_text(st.session_state.lang_code, "crop_label"),
+            options=crop_keys,
+            index=crop_keys.index(st.session_state.crop_key),
+            format_func=lambda key: CROPS[key][st.session_state.lang_code],
+            key="home_crop",
+        )
+        if selected_lang != st.session_state.lang_code:
+            st.session_state.lang_code = selected_lang
+            st.rerun()
+        if selected_crop != st.session_state.crop_key:
+            st.session_state.crop_key = selected_crop
+            st.rerun()
+        st.caption(get_home_text(st.session_state.lang_code, "sidebar_hint"))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _fetch_weather(latitude: float, longitude: float) -> dict[str, Any]:
+    """Fetch current conditions and a short forecast from Open-Meteo."""
+    params = urlencode(
+        {
+            "latitude": latitude,
+            "longitude": longitude,
+            "current": (
+                "temperature_2m,relative_humidity_2m,apparent_temperature,"
+                "precipitation,weather_code,wind_speed_10m"
+            ),
+            "daily": (
+                "weather_code,temperature_2m_max,temperature_2m_min,"
+                "precipitation_probability_max"
+            ),
+            "forecast_days": 3,
+            "timezone": "Asia/Colombo",
+        }
+    )
+    request = Request(
+        f"https://api.open-meteo.com/v1/forecast?{params}",
+        headers={"User-Agent": "HelaGovi/1.0"},
+    )
+    with urlopen(request, timeout=12) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if "current" not in payload or "daily" not in payload:
+        raise ValueError("Weather provider returned an incomplete forecast.")
+    return payload
+
+
+def _weather_description(code: int, lang_code: str) -> str:
+    if code == 0:
+        key = "condition_clear"
+    elif code in (1, 2, 3):
+        key = "condition_cloudy"
+    elif code in (45, 48):
+        key = "condition_fog"
+    elif code in (51, 53, 55, 56, 57):
+        key = "condition_drizzle"
+    elif code in (61, 63, 65, 66, 67):
+        key = "condition_rain"
+    elif code in (71, 73, 75, 77):
+        key = "condition_snow"
+    elif code in (80, 81, 82):
+        key = "condition_showers"
+    elif code in (85, 86):
+        key = "condition_snow_showers"
+    elif code in (95, 96, 99):
+        key = "condition_thunder"
+    else:
+        key = "condition_unknown"
+    return get_home_text(lang_code, key)
+
+
+def _render_home_feature(feature: str, lang_code: str) -> None:
+    if st.button(f"← {get_home_text(lang_code, 'back_home')}", key="home_feature_back"):
+        st.session_state.home_feature = None
+        st.rerun()
+
+    feature_content = {
+        "disease": (
+            "feature_disease_title",
+            "feature_disease_desc",
+        ),
+        "chat": (
+            "feature_chat_title",
+            "feature_chat_desc",
+        ),
+    }
+
+    if feature in feature_content:
+        title_key, description_key = feature_content[feature]
+        st.markdown(
+            f'<h2 class="hela-home-section-title">{html.escape(get_home_text(lang_code, title_key))}</h2>',
+            unsafe_allow_html=True,
+        )
+        st.write(get_home_text(lang_code, description_key))
+        st.info(get_home_text(lang_code, "metrics_note"))
+        if st.button(
+            get_home_text(lang_code, "feature_get_started"),
+            type="primary",
+            key=f"start_{feature}",
+        ):
+            st.session_state.auth_status = "landing"
+            st.session_state.home_feature = feature
+            st.rerun()
+        return
+
+    if feature == "crops":
+        st.markdown(
+            f'<h2 class="hela-home-section-title">🌱 {html.escape(get_home_text(lang_code, "crop_page_title"))}</h2>'
+            f'<p class="hela-home-muted">{html.escape(get_home_text(lang_code, "crop_page_desc"))}</p>',
+            unsafe_allow_html=True,
+        )
+        columns = st.columns(3)
+        crop_descriptions = {
+            "paddy": get_home_text(lang_code, "crop_paddy_desc"),
+            "chilli": get_home_text(lang_code, "crop_chilli_desc"),
+            "tea": get_home_text(lang_code, "crop_tea_desc"),
+        }
+        for column, crop_key in zip(columns, CROPS):
+            with column:
+                with st.container(border=True):
+                    st.subheader(CROPS[crop_key][lang_code])
+                    st.write(crop_descriptions[crop_key])
+                    if st.button(
+                        f"{get_home_text(lang_code, 'select_crop')} {CROPS[crop_key][lang_code]}",
+                        key=f"select_library_{crop_key}",
+                        use_container_width=True,
+                    ):
+                        st.session_state.crop_key = crop_key
+                        st.rerun()
+        st.caption(get_home_text(lang_code, "crop_page_note"))
+        return
+
+    if feature == "weather":
+        st.markdown(
+            f'<h2 class="hela-home-section-title">🌦️ {html.escape(get_home_text(lang_code, "weather_title"))}</h2>'
+            f'<p class="hela-home-muted">{html.escape(get_home_text(lang_code, "weather_desc"))}</p>',
+            unsafe_allow_html=True,
+        )
+        district = st.selectbox(
+            get_home_text(lang_code, "district"),
+            options=sorted(DISTRICT_LOCATIONS),
+            key="weather_district",
+        )
+        latitude, longitude = DISTRICT_LOCATIONS[district]
+        try:
+            with st.spinner(get_home_text(lang_code, "weather_loading")):
+                forecast = _fetch_weather(latitude, longitude)
+        except (URLError, TimeoutError, ValueError, KeyError) as exc:
+            st.error(get_home_text(lang_code, "weather_error").format(err=exc))
+            return
+
+        current = forecast["current"]
+        conditions = _weather_description(int(current["weather_code"]), lang_code)
+        st.subheader(f"{district} · {conditions}")
+        metric_columns = st.columns(4)
+        metric_columns[0].metric(get_home_text(lang_code, "weather_temp"), f"{current['temperature_2m']} °C")
+        metric_columns[1].metric(get_home_text(lang_code, "weather_feels"), f"{current['apparent_temperature']} °C")
+        metric_columns[2].metric(get_home_text(lang_code, "weather_humidity"), f"{current['relative_humidity_2m']}%")
+        metric_columns[3].metric(get_home_text(lang_code, "weather_wind"), f"{current['wind_speed_10m']} km/h")
+
+        daily = forecast["daily"]
+        st.markdown(f"#### {get_home_text(lang_code, 'weather_outlook')}")
+        for index, forecast_date in enumerate(daily["time"]):
+            rain_chance = daily["precipitation_probability_max"][index]
+            st.write(
+                f"**{forecast_date} · {_weather_description(int(daily['weather_code'][index]), lang_code)}** — "
+                f"{daily['temperature_2m_min'][index]}–{daily['temperature_2m_max'][index]} °C; "
+                f"{get_home_text(lang_code, 'weather_rain')} "
+                f"{rain_chance if rain_chance is not None else '—'}%"
+            )
+        st.caption(get_home_text(lang_code, "weather_source"))
+        return
+
+    if feature == "news":
+        st.markdown(
+            f'<h2 class="hela-home-section-title">📣 {html.escape(get_home_text(lang_code, "news_title"))}</h2>'
+            f'<p class="hela-home-muted">{html.escape(get_home_text(lang_code, "news_desc"))}</p>',
+            unsafe_allow_html=True,
+        )
+        st.info(get_home_text(lang_code, "news_notice"))
+        source_documents = (
+            (
+                "Pesticide management in Sri Lanka",
+                "reference_pesticide_desc",
+                "Office of the Registrar of Pesticides (DOA Sri Lanka) — Pesticide Management in Sri Lanka.pdf",
+            ),
+            (
+                "Paddy blast disease",
+                "reference_paddy_desc",
+                "Sri Lanka DOA Research Paper on Paddy Blast Disease.pdf",
+            ),
+            (
+                "Tea blister blight",
+                "reference_tea_desc",
+                "Tea Research Institute of Ceylon — Blister Blight Advisory Publication.pdf",
+            ),
+            (
+                "Chilli leaf curl",
+                "reference_chilli_desc",
+                "Chili Leaf Curl Complex _Sri Lanka DOA  Plantwise Fact Sheet.pdf",
+            ),
+        )
+        for title, description_key, filename in source_documents:
+            path = DOCS_DIR / filename
+            with st.container(border=True):
+                st.subheader(title)
+                st.write(get_home_text(lang_code, description_key))
+                if path.is_file():
+                    st.download_button(
+                        get_home_text(lang_code, "download_reference"),
+                        data=path.read_bytes(),
+                        file_name=filename,
+                        mime="application/pdf",
+                        key=f"notice_{filename}",
+                    )
+                else:
+                    st.warning(get_home_text(lang_code, "reference_missing").format(name=filename))
+
+    if feature == "environment":
+        st.markdown(
+            f'<h2 class="hela-home-section-title">🌎 {html.escape(get_home_text(lang_code, "environment_title"))}</h2>'
+            f'<p class="hela-home-muted">{html.escape(get_home_text(lang_code, "environment_desc"))}</p>',
+            unsafe_allow_html=True,
+        )
+        tips = (
+            ("🌱", "environment_soil", "environment_soil_body"),
+            ("💧", "environment_water", "environment_water_body"),
+            ("🐝", "environment_ipm", "environment_ipm_body"),
+        )
+        tip_columns = st.columns(3)
+        for column, (icon, title_key, body_key) in zip(tip_columns, tips):
+            with column:
+                with st.container(border=True):
+                    st.markdown(f"## {icon} {get_home_text(lang_code, title_key)}")
+                    st.write(get_home_text(lang_code, body_key))
+        st.info(get_home_text(lang_code, "environment_note"))
+
+
+def _render_home_page() -> None:
+    lang_code = st.session_state.lang_code
+    text = lambda key: html.escape(get_home_text(lang_code, key))
+    st.markdown(
+        '<nav class="hela-home-nav">'
+        '<div class="hela-home-brand">🌾 Hela Govi <span>AI</span></div>'
+        '<div class="hela-home-nav-links">'
+        f'<a href="#features">{text("nav_features")}</a>'
+        f'<a href="#analytics">{text("nav_analytics")}</a>'
+        f'<a href="#how-it-works">{text("nav_how")}</a>'
+        '</div></nav>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<section class="hela-home-hero">'
+        '<div class="hela-home-copy">'
+        f'<div class="hela-home-kicker">{text("home_kicker")}</div>'
+        f'<h1>{text("home_title")}</h1>'
+        f'<p>{text("home_subtitle")}</p>'
+        '</div>'
+        '<div class="hela-live-card">'
+        f'<h3>🌿 {text("assistant_title")}</h3>'
+        f'<div class="hela-live-row"><span>🌱 {text("stat_crops")}</span><strong>{len(CROPS)}</strong></div>'
+        f'<div class="hela-live-row"><span>🧠 {text("stat_diseases")}</span><strong>{len(DISEASE_TOPICS)}</strong></div>'
+        f'<div class="hela-live-row"><span>📍 {text("stat_districts")}</span><strong>{len(DISTRICT_LOCATIONS)}</strong></div>'
+        f'<div class="hela-live-row"><span>🌐 {text("stat_languages")}</span><strong>{len(LANGUAGES)}</strong></div>'
+        '</div></section>',
+        unsafe_allow_html=True,
+    )
+    start_col, _ = st.columns([1, 4])
+    with start_col:
+        if st.button(
+            f"{get_home_text(lang_code, 'get_started')} →",
+            type="primary",
+            key="home_get_started",
+            use_container_width=True,
+        ):
+            st.session_state.auth_status = "landing"
+            st.session_state.home_feature = None
+            st.rerun()
+
+    if st.session_state.home_feature:
+        _render_home_feature(st.session_state.home_feature, lang_code)
+        return
+
+    st.markdown('<div id="analytics"></div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="hela-stat-strip">'
+        f'<div class="hela-stat"><strong>{len(CROPS)}</strong><span>{text("stat_crops")}</span></div>'
+        f'<div class="hela-stat"><strong>{len(DISEASE_TOPICS)}</strong><span>{text("stat_diseases")}</span></div>'
+        f'<div class="hela-stat"><strong>{len(DISTRICT_LOCATIONS)}</strong><span>{text("stat_districts")}</span></div>'
+        f'<div class="hela-stat"><strong>{text("accuracy_value")}</strong><span>{text("stat_accuracy")}</span></div>'
+        f'<div class="hela-stat"><strong>{text("offline_value")}</strong><span>{text("stat_offline")}</span></div>'
+        f'<div class="hela-stat"><strong>{len(LANGUAGES)}</strong><span>{text("stat_languages")}</span></div>'
+        f'<div class="hela-stat"><strong>3</strong><span>{text("stat_methods")}</span></div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<div class="hela-offline-note">{text("offline_note")}</div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(get_home_text(lang_code, "metrics_note"))
+
+    st.markdown('<div id="features"></div>', unsafe_allow_html=True)
+    st.markdown(
+        f'<h2 class="hela-home-section-title">{text("feature_heading")}</h2>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<p class="hela-home-muted">{text("feature_subtitle")}</p>',
+        unsafe_allow_html=True,
+    )
+    features = (
+        ("disease", "🤖", "feature_disease_title", "feature_disease_desc"),
+        ("chat", "💬", "feature_chat_title", "feature_chat_desc"),
+        ("crops", "🌱", "feature_crops_title", "feature_crops_desc"),
+        ("weather", "🌦️", "feature_weather_title", "feature_weather_desc"),
+        ("news", "📣", "feature_news_title", "feature_news_desc"),
+        ("environment", "🌎", "feature_environment_title", "feature_environment_desc"),
+    )
+    feature_columns = st.columns(3)
+    for index, (feature_key, icon, title_key, description_key) in enumerate(features):
+        title = get_home_text(lang_code, title_key)
+        description = get_home_text(lang_code, description_key)
+        with feature_columns[index % 3]:
+            with st.container(border=True):
+                st.markdown(
+                    f'<div class="hela-feature-card"><div><div class="hela-feature-icon">{icon}</div>'
+                    f'<h3>{html.escape(title)}</h3><p>{html.escape(description)}</p></div></div>',
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    f"{get_home_text(lang_code, 'explore')} {title} →",
+                    key=f"open_feature_{feature_key}",
+                    use_container_width=True,
+                ):
+                    st.session_state.home_feature = feature_key
+                    st.rerun()
+
+    st.markdown('<div id="how-it-works"></div>', unsafe_allow_html=True)
+    process_steps = (
+        ("🌾", "process_crop_title", "process_crop_body"),
+        ("📷", "process_share_title", "process_share_body"),
+        ("🤖", "process_advice_title", "process_advice_body"),
+        ("🌿", "process_action_title", "process_action_body"),
+    )
+    step_html = "".join(
+        '<div class="hela-process-step">'
+        f'<div class="hela-process-node">{icon}</div>'
+        f'<b>{text(title_key)}</b><p>{text(body_key)}</p></div>'
+        for icon, title_key, body_key in process_steps
+    )
+    st.markdown(
+        '<section class="hela-process-panel">'
+        f'<h2>{text("process_heading")}</h2>'
+        f'<p>{text("process_intro")}</p>'
+        f'<div class="hela-process-grid">{step_html}</div>'
+        '</section>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<div class="hela-offline-note">{text("home_account_note")}</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def _transcribe_recording(
@@ -814,7 +1536,7 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
         with st.container(border=True, key="auth_lang_card"):
             lang_keys = list(LANGUAGES.keys())
             chosen_lang = st.selectbox(
-                get_text(st.session_state.lang_code, "language_label"),
+                get_home_text(st.session_state.lang_code, "language_label"),
                 options=lang_keys,
                 index=lang_keys.index(st.session_state.lang_code),
                 format_func=lambda k: LANGUAGES[k]["label"],
@@ -823,6 +1545,10 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
             if chosen_lang != st.session_state.lang_code:
                 st.session_state.lang_code = chosen_lang
                 st.rerun()
+
+    if st.button(f"← {get_home_text(lang_code, 'back_home')}", key="auth_back_home"):
+        st.session_state.auth_status = "home"
+        st.rerun()
 
     auth_col, guest_col = st.columns([1.35, 1], gap="large")
 
@@ -839,7 +1565,10 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
             )
 
             tab_in, tab_up = st.tabs(
-                [get_text(lang_code, "tab_signin"), get_text(lang_code, "tab_signup")]
+                [
+                    get_home_text(lang_code, "signin_tab"),
+                    get_home_text(lang_code, "signup_tab"),
+                ]
             )
 
             with tab_in:
@@ -903,7 +1632,7 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
                                 identifier=identifier_up,
                                 password=pw1,
                                 preferred_lang=lang_code,
-                                preferred_crop="paddy",
+                                preferred_crop=st.session_state.crop_key,
                             )
                             _enter_authenticated_session(new_user)
                             st.rerun()
@@ -956,6 +1685,11 @@ _init_state()
 effective_api_key = os.getenv("GEMINI_API_KEY", "").strip()
 logo_data_uri = _find_logo_data_uri()
 
+if st.session_state.auth_status == "home":
+    _render_home_sidebar()
+    _render_home_page()
+    st.stop()
+
 if st.session_state.auth_status == "landing":
     _render_auth_page(logo_data_uri)
     st.stop()
@@ -1001,7 +1735,7 @@ with st.sidebar:
         st.markdown(
             f"""
             <div class="hela-account-box guest">
-                <div class="hela-account-label">{html.escape(get_text(lang_code, 'guest_badge_title'))}</div>
+                <div class="hela-account-label">{html.escape(get_home_text(lang_code, 'guest_mode'))}</div>
                 <div class="hela-account-note">{html.escape(get_text(lang_code, 'guest_badge_note'))}</div>
             </div>
             """,
@@ -1013,7 +1747,7 @@ with st.sidebar:
 
     lang_keys = list(LANGUAGES.keys())
     selected_lang = st.selectbox(
-        get_text(st.session_state.lang_code, "language_label"),
+        get_home_text(st.session_state.lang_code, "language_label"),
         options=lang_keys,
         index=lang_keys.index(st.session_state.lang_code),
         format_func=lambda k: LANGUAGES[k]["label"],
@@ -1116,7 +1850,7 @@ lang_badge = LANGUAGES[lang_code]["short_label"]
 mode_pill = (
     st.session_state.current_user["full_name"]
     if st.session_state.auth_status == "authenticated" and st.session_state.current_user
-    else get_text(lang_code, "guest_badge_title")
+    else get_home_text(lang_code, "guest_mode")
 )
 
 _render_hero_banner(
@@ -1297,7 +2031,11 @@ if send_media_clicked:
 
 # --- Chatbot Mode ---
 st.markdown(
-    f'<div class="hela-chat-heading">{html.escape(get_text(lang_code, "chat_section_title"))}</div>',
+    '<div class="hela-whatsapp-heading">'
+    '<div class="hela-whatsapp-mark">🌿</div><div>'
+    f'<strong>{html.escape(get_text(lang_code, "chat_section_title"))}</strong>'
+    f'<small>{html.escape(get_home_text(lang_code, "chat_online_label"))}</small>'
+    '</div></div>',
     unsafe_allow_html=True,
 )
 
