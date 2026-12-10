@@ -1,9 +1,13 @@
-"""Google Cloud Text-to-Speech utilities for Hela Govi responses."""
+"""Gemini text-to-speech utilities for Hela Govi responses."""
 
+import base64
+import binascii
 import re
-from google.cloud import texttospeech_v1
 
-from i18n import LANGUAGES
+from gemini_service import get_client
+
+TTS_MODEL_ID = "gemini-3.8-flash-lite-tts"
+TTS_TIMEOUT_MS = 45_000
 
 
 def clean_text_for_speech(text: str) -> str:
@@ -18,22 +22,45 @@ def clean_text_for_speech(text: str) -> str:
     return cleaned
 
 
-def synthesize_speech(text: str, lang_code: str) -> bytes:
-    """Convert response text into MP3 audio bytes using Google Cloud TTS."""
+def synthesize_speech(
+    text: str,
+    lang_code: str,
+    *,
+    api_key: str | None = None,
+) -> bytes:
+    """Convert response text into WAV audio bytes using Gemini TTS."""
     spoken_text = clean_text_for_speech(text)
     if not spoken_text:
         raise ValueError("No text available for speech synthesis.")
 
-    language = LANGUAGES.get(lang_code, LANGUAGES["en"])
-    client = texttospeech_v1.TextToSpeechClient()
-    response = client.synthesize_speech(
-        input=texttospeech_v1.SynthesisInput(text=spoken_text),
-        voice=texttospeech_v1.VoiceSelectionParams(
-            language_code=language["tts_lang"],
-            name=language["tts_voice"],
-        ),
-        audio_config=texttospeech_v1.AudioConfig(
-            audio_encoding=texttospeech_v1.AudioEncoding.MP3,
-        ),
+    client = get_client(api_key, timeout_ms=TTS_TIMEOUT_MS)
+    interaction = client.interactions.create(
+        api_version="v1beta",
+        model=TTS_MODEL_ID,
+        input=[
+            {
+                "type": "user_input",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": spoken_text,
+                        "annotations": [
+                            {
+                                "type": "speech_metadata",
+                                "style": "clear, warm, and conversational at a moderate pace",
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+        response_format={"type": "audio"},
+        generation_config={"speech_config": [{"voice": "Kore"}]},
     )
-    return response.audio_content
+    audio_data = getattr(getattr(interaction, "output_audio", None), "data", None)
+    if not audio_data:
+        raise RuntimeError("Gemini TTS returned no audio data.")
+    try:
+        return base64.b64decode(audio_data, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise RuntimeError("Gemini TTS returned invalid audio data.") from exc

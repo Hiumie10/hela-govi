@@ -116,11 +116,11 @@ CUSTOM_CSS = """
 <style>
     /* Global canvas & typography */
     .stApp {
-        background: linear-gradient(180deg, #f4f8f2 0%, #fbfcf9 45%, #f3f7f0 100%);
+        background: linear-gradient(180deg, #f1e7d8 0%, #fbf7f0 48%, #eee1cf 100%);
     }
     section[data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #edf4ea 0%, #f6faf4 100%);
-        border-right: 1px solid #d9e6d3;
+        background: linear-gradient(180deg, #eadbc6 0%, #f6efe4 100%);
+        border-right: 1px solid #d9c7af;
     }
     .block-container {
         padding-top: 1.4rem;
@@ -758,6 +758,129 @@ CUSTOM_CSS = """
 """
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
+DARK_THEME_CSS = """
+<style>
+:root { color-scheme: dark; }
+.stApp,
+div[data-testid="stAppViewContainer"],
+main[data-testid="stMain"] {
+    background: #101411 !important;
+    color: #e5ece7 !important;
+}
+header[data-testid="stHeader"] { background: transparent !important; }
+section[data-testid="stSidebar"],
+section[data-testid="stSidebar"] > div:first-child {
+    background: #151d19 !important;
+}
+[data-testid="stMainBlockContainer"] { color: #e5ece7 !important; }
+.stApp [data-testid="stMarkdownContainer"] p,
+.stApp [data-testid="stMarkdownContainer"] li,
+.stApp [data-testid="stWidgetLabel"],
+.stApp label,
+.stApp [data-testid="stCaptionContainer"] {
+    color: #d3ddd6 !important;
+}
+.stApp input,
+.stApp textarea,
+.stApp [data-baseweb="select"] > div,
+.stApp [data-baseweb="input"] > div {
+    background: #1b2420 !important;
+    color: #eef4ef !important;
+    border-color: #3a4a40 !important;
+}
+.stApp [data-baseweb="select"] button {
+    background: #1b2420 !important;
+    color: #eef4ef !important;
+    border-color: #3a4a40 !important;
+}
+.stApp [data-baseweb="select"] button svg { fill: #d3ddd6 !important; }
+[data-baseweb="popover"],
+[data-baseweb="menu"],
+[role="listbox"],
+[role="option"] {
+    background: #1b2420 !important;
+    color: #eef4ef !important;
+}
+.stButton > button:not([kind="primary"]) {
+    background: #202b25 !important;
+    color: #eef4ef !important;
+    border-color: #46564b !important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] > div {
+    background-color: #151d19 !important;
+    border-color: #35443a !important;
+}
+.hela-side-brand,
+.hela-account-box,
+.hela-guide-box,
+.hela-home-nav,
+.hela-stat,
+.hela-feature-card,
+.st-key-auth_lang_card,
+.st-key-auth_main_card,
+.st-key-auth_guest_card {
+    background: #18221c !important;
+    border-color: #35463b !important;
+    color: #e5ece7 !important;
+}
+.hela-side-title,
+.hela-account-name,
+.hela-guide-box h4,
+.hela-home-brand-name,
+.hela-home-section-title {
+    color: #edf4ee !important;
+}
+.hela-side-sub,
+.hela-account-label,
+.hela-account-note,
+.hela-home-muted,
+.hela-home-copy p,
+.hela-feature-card p,
+.hela-stat span {
+    color: #bac8be !important;
+}
+.hela-home-nav a { color: #d3e2d7 !important; }
+.hela-home-brand-name b { color: #f2c15c !important; }
+.hela-home-hero {
+    background: linear-gradient(135deg, #16231b, #19251f 58%, #1a2821) !important;
+    border-color: #35463b !important;
+}
+.hela-home-hero h1 { color: #f0f5f1 !important; }
+.hela-home-hero h1 span { color: #f2c15c !important; }
+.hela-home-kicker { color: #9dc79d !important; }
+.hela-stat strong { color: #b6d59f !important; }
+.hela-feature-card h3 { color: #e3f0e2 !important; }
+.hela-offline-note {
+    background: #342d1b !important;
+    border-color: #6a5830 !important;
+    color: #f0dfab !important;
+}
+.hela-whatsapp-heading,
+.hela-process-panel,
+.hela-hero { color: #ffffff !important; }
+div[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) {
+    background: #203728 !important;
+    border-color: #3c6348 !important;
+    color: #edf5ef !important;
+}
+div[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"]) {
+    background: #18221c !important;
+    border-color: #35463b !important;
+    color: #e5ece7 !important;
+}
+.st-key-auth_lang_card label,
+.st-key-auth_main_card label,
+.st-key-auth_main_card [data-baseweb="tab"] {
+    color: #e5ece7 !important;
+}
+</style>
+"""
+
+
+def _apply_theme_styles() -> None:
+    if st.session_state.get("theme_mode") == "dark":
+        st.markdown(DARK_THEME_CSS, unsafe_allow_html=True)
+
 
 def _find_logo_data_uri() -> str | None:
     """Return a data URI if the user has added a logo file, else None."""
@@ -784,6 +907,7 @@ def _init_state() -> None:
         "auth_status": "home",  # "home" | "landing" | "guest" | "authenticated"
         "current_user": None,
         "active_conversation_id": None,
+        "theme_mode": "light",
         "lang_code": "si",
         "crop_key": "paddy",
         "leaf_mode": "upload",  # Default to upload so the camera stays OFF at startup.
@@ -852,6 +976,16 @@ def _logout_to_landing() -> None:
     _reset_chat()
 
 
+def _render_theme_selector() -> None:
+    lang_code = st.session_state.lang_code
+    st.selectbox(
+        get_text(lang_code, "theme_label"),
+        options=("light", "dark"),
+        format_func=lambda theme: get_text(lang_code, f"theme_{theme}"),
+        key="theme_mode",
+    )
+
+
 def _render_home_sidebar(logo_data_uri: str | None) -> None:
     side_badge_html = (
         f'<img src="{logo_data_uri}" alt="Hela Govi logo" />'
@@ -887,6 +1021,7 @@ def _render_home_sidebar(logo_data_uri: str | None) -> None:
         if selected_crop != st.session_state.crop_key:
             st.session_state.crop_key = selected_crop
             st.rerun()
+        _render_theme_selector()
         st.caption(get_home_text(st.session_state.lang_code, "sidebar_hint"))
 
 
@@ -967,7 +1102,6 @@ def _render_home_feature(feature: str, lang_code: str) -> None:
             unsafe_allow_html=True,
         )
         st.write(get_home_text(lang_code, description_key))
-        st.info(get_home_text(lang_code, "metrics_note"))
         if st.button(
             get_home_text(lang_code, "feature_get_started"),
             type="primary",
@@ -1168,18 +1302,12 @@ def _render_home_page(logo_data_uri: str | None) -> None:
         f'<div class="hela-stat"><strong>{len(CROPS)}</strong><span>{text("stat_crops")}</span></div>'
         f'<div class="hela-stat"><strong>{len(DISEASE_TOPICS)}</strong><span>{text("stat_diseases")}</span></div>'
         f'<div class="hela-stat"><strong>{len(DISTRICT_LOCATIONS)}</strong><span>{text("stat_districts")}</span></div>'
-        f'<div class="hela-stat"><strong>{text("accuracy_value")}</strong><span>{text("stat_accuracy")}</span></div>'
         f'<div class="hela-stat"><strong>{text("offline_value")}</strong><span>{text("stat_offline")}</span></div>'
         f'<div class="hela-stat"><strong>{len(LANGUAGES)}</strong><span>{text("stat_languages")}</span></div>'
         f'<div class="hela-stat"><strong>3</strong><span>{text("stat_methods")}</span></div>'
         '</div>',
         unsafe_allow_html=True,
     )
-    st.markdown(
-        f'<div class="hela-offline-note">{text("offline_note")}</div>',
-        unsafe_allow_html=True,
-    )
-    st.caption(get_home_text(lang_code, "metrics_note"))
 
     st.markdown('<div id="features"></div>', unsafe_allow_html=True)
     st.markdown(
@@ -1460,7 +1588,7 @@ def _submit_turn(
     tts_bytes = None
     tts_error = None
     try:
-        tts_bytes = synthesize_speech(reply_text, lang_code)
+        tts_bytes = synthesize_speech(reply_text, lang_code, api_key=api_key)
     except Exception as exc:
         tts_error = str(exc)
 
@@ -1615,6 +1743,7 @@ def _render_auth_page(logo_data_uri: str | None) -> None:
             if chosen_lang != st.session_state.lang_code:
                 st.session_state.lang_code = chosen_lang
                 st.rerun()
+            _render_theme_selector()
 
     if st.button(f"← {get_home_text(lang_code, 'back_home')}", key="auth_back_home"):
         st.session_state.auth_status = "home"
@@ -1758,10 +1887,12 @@ logo_data_uri = _find_logo_data_uri()
 if st.session_state.auth_status == "home":
     _render_home_sidebar(logo_data_uri)
     _render_home_page(logo_data_uri)
+    _apply_theme_styles()
     st.stop()
 
 if st.session_state.auth_status == "landing":
     _render_auth_page(logo_data_uri)
+    _apply_theme_styles()
     st.stop()
 
 # --- Sidebar: Account/Guest Status, Language, Crop, Saved Chats & Quick Guide ---
@@ -1852,6 +1983,8 @@ with st.sidebar:
                 selected_crop,
             )
             st.session_state.current_user["preferred_crop"] = selected_crop
+
+    _render_theme_selector()
 
     if st.button(get_text(lang_code, "new_chat_btn"), use_container_width=True):
         _reset_chat()
@@ -2125,11 +2258,15 @@ with col_voice:
                 use_container_width=True,
             ):
                 try:
-                    test_audio = synthesize_speech(test_text, lang_code)
+                    test_audio = synthesize_speech(
+                        test_text,
+                        lang_code,
+                        api_key=effective_api_key,
+                    )
                 except Exception as exc:
                     st.error(get_text(lang_code, "speech_test_tts_error").format(err=exc))
                 else:
-                    st.audio(test_audio, format="audio/mp3")
+                    st.audio(test_audio, format="audio/wav")
 
         st.write("")
         send_media_clicked = st.button(
@@ -2151,6 +2288,8 @@ if send_media_clicked:
         chili_prediction=active_chili_prediction,
     )
     st.rerun()
+
+_apply_theme_styles()
 
 # --- Chatbot Mode ---
 st.markdown(
@@ -2214,7 +2353,7 @@ for msg in st.session_state.messages:
             st.write(msg["text"])
             if msg.get("tts_bytes"):
                 st.caption(get_text(lang_code, "tts_caption"))
-                st.audio(msg["tts_bytes"], format="audio/mp3")
+                st.audio(msg["tts_bytes"], format="audio/wav")
             elif msg.get("tts_error"):
                 st.warning(get_text(lang_code, "tts_error").format(err=msg["tts_error"]))
 

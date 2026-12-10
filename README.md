@@ -7,11 +7,12 @@ Hela Govi is a Streamlit farming assistant for Sri Lankan farmers. It combines c
 - **Crop advice:** Ask questions about paddy, chilli, or tea by typing, recording a voice question, or sharing a leaf photo.
 - **Chilli leaf classifier:** A local TensorFlow Lite model analyzes chilli images and predicts one of five labels: `Curl`, `Healthy`, `Spot`, `Whitefly`, or `Yellowish`. It shows a model score and flags some results as uncertain. The score is not a calibrated accuracy measure.
 - **Gemini advice:** After a chilli prediction, Gemini uses the predicted label and the available agriculture reference PDFs to generate farmer-friendly guidance. Gemini also handles general chat and image questions for the supported crops.
-- **Voice:** Gemini transcribes recorded questions. Replies can be read aloud using Google Cloud Text-to-Speech.
+- **Voice:** Gemini transcribes recorded questions and reads replies aloud in English, Sinhala, or Tamil.
 - **Crop library:** Browse the three crops currently supported by the app: paddy, chilli, and tea.
 - **Weather:** View current conditions and a three-day forecast for 25 Sri Lankan districts, using [Open-Meteo](https://open-meteo.com/).
 - **Farming references and notices:** Browse and download selected local agriculture documents.
 - **Environmental guidance:** Read practical reminders about soil, water, and beneficial insects.
+- **Appearance:** Switch between light and dark themes from the sidebar.
 - **Accounts and history:** Sign in to save conversations in the local database, or continue as a guest. Guest conversations are not written to the database.
 - **Languages:** English, Sinhala, and Tamil.
 
@@ -53,7 +54,6 @@ To add references, place PDF files in `docs/`. They will be picked up by the app
 - The supplied chilli model and labels:
   - `models/chili_model.tflite`
   - `labels/labels.txt`
-- Google Cloud Text-to-Speech credentials are optional and only needed for spoken reply playback.
 - An internet connection for Gemini services, PDF uploads, and live weather.
 
 ## Run locally (Windows PowerShell)
@@ -78,15 +78,11 @@ Keep `.env` and all credentials out of version control. Start the app with:
 .\venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-### Optional: enable spoken replies
+### Spoken replies
 
-Google Cloud Text-to-Speech is optional. To enable it:
-
-1. Select a Google Cloud project, enable the Cloud Text-to-Speech API, and configure billing.
-2. Create a service-account JSON key with permission to call the Text-to-Speech API.
-3. Store the key outside this repository and set `GOOGLE_APPLICATION_CREDENTIALS` in `.env` to its absolute path.
-
-The app uses Google Application Default Credentials only for speech playback. If the credentials or service are unavailable, the rest of the app can still be used; speech playback will report an error.
+Spoken replies use Gemini text-to-speech and the same `GEMINI_API_KEY` configured
+for chat. No Google Cloud service-account credentials are required. An internet
+connection and access to the Gemini TTS model are required for playback.
 
 ## Try the main workflows
 
@@ -113,7 +109,7 @@ db.py                   Local SQLite users and signed-in conversation history
 gemini_service.py       Gemini chat, chilli advice, and PDF File API integration
 ml_service.py           Local LiteRT chilli image classifier
 stt_service.py          Gemini speech transcription
-tts_service.py          Optional Google Cloud text-to-speech
+tts_service.py          Gemini text-to-speech for spoken replies
 i18n.py                 English, Sinhala, and Tamil interface text
 hela_govi_logo.jpg      Hela Govi logo used in the app and browser tab
 docs/                   Agriculture reference PDFs supplied to Gemini
@@ -131,4 +127,4 @@ tests/                  Automated service tests
 ## Useful links
 
 - [Open-Meteo](https://open-meteo.com/)
-- [Google Cloud Text-to-Speech supported voices](https://cloud.google.com/text-to-speech/docs/list-voices-and-types)
+- [Gemini text-to-speech documentation](https://aistudio.google.com/docs/speech-generation)
