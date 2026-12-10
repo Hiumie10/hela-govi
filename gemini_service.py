@@ -9,11 +9,12 @@ import time
 from typing import Any
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from i18n import CROPS, LANGUAGES
 
-MODEL_ID = "gemini-3.1-flash-lite"
+MODEL_ID = "gemini-3.6-flash"
+FALLBACK_MODEL_ID = "gemini-3.5-flash-lite"
 
 
 def get_client(api_key: str | None = None, *, timeout_ms: int | None = None) -> genai.Client:
@@ -27,6 +28,29 @@ def get_client(api_key: str | None = None, *, timeout_ms: int | None = None) -> 
     if cleaned_key:
         return genai.Client(api_key=cleaned_key)
     return genai.Client()
+
+
+def _generate_content_with_fallback(
+    client: genai.Client,
+    *,
+    contents: list[types.Part],
+    config: types.GenerateContentConfig,
+) -> Any:
+    try:
+        return client.models.generate_content(
+            model=MODEL_ID,
+            contents=contents,
+            config=config,
+        )
+    except errors.ServerError as exc:
+        if exc.code != 503:
+            raise
+
+    return client.models.generate_content(
+        model=FALLBACK_MODEL_ID,
+        contents=contents,
+        config=config,
+    )
 
 
 def list_local_pdfs(docs_dir: Path) -> list[Path]:
@@ -139,6 +163,30 @@ def ensure_pdfs_uploaded(
     return uploaded_docs
 
 
+def _select_relevant_docs(
+    uploaded_docs: list[dict[str, str]],
+    crop_key: str,
+) -> list[dict[str, str]]:
+    crop_terms = {
+        "paddy": ("paddy", "rice"),
+        "chilli": ("chilli", "chili"),
+        "tea": ("tea", "blister blight"),
+    }.get(crop_key)
+    if crop_terms is None:
+        return uploaded_docs
+
+    relevant_terms = (*crop_terms, "pesticide")
+    selected_docs = [
+        doc
+        for doc in uploaded_docs
+        if any(
+            term in doc.get("filename", "").casefold()
+            for term in relevant_terms
+        )
+    ]
+    return selected_docs or uploaded_docs
+
+
 def build_system_instruction(lang_code: str, crop_key: str) -> str:
     """Build crop- and language-specific system instructions grounded in DOA/TRI manuals."""
     lang_info = LANGUAGES.get(lang_code, LANGUAGES["en"])
@@ -189,7 +237,7 @@ def ask_hela_govi(
     system_instruction = build_system_instruction(lang_code, crop_key)
 
     parts: list[types.Part] = []
-    for doc in uploaded_docs:
+    for doc in _select_relevant_docs(uploaded_docs, crop_key):
         parts.append(
             types.Part.from_uri(
                 file_uri=doc["uri"],
@@ -233,8 +281,8 @@ def ask_hela_govi(
         )
 
     parts.append(types.Part.from_text(text=" ".join(prompt_parts)))
-    response = client.models.generate_content(
-        model=MODEL_ID,
+    response = _generate_content_with_fallback(
+        client,
         contents=parts,
         config=types.GenerateContentConfig(system_instruction=system_instruction),
     )
@@ -279,7 +327,7 @@ def ask_chili_disease_advice(
 
     parts: list[types.Part] = [
         types.Part.from_uri(file_uri=doc["uri"], mime_type=doc["mime_type"])
-        for doc in uploaded_docs
+        for doc in _select_relevant_docs(uploaded_docs, "chilli")
     ]
     prompt_lines = [
         "The farmer selected chilli.",
@@ -304,8 +352,8 @@ def ask_chili_disease_advice(
         )
     parts.append(types.Part.from_text(text="\n".join(prompt_lines)))
 
-    response = client.models.generate_content(
-        model=MODEL_ID,
+    response = _generate_content_with_fallback(
+        client,
         contents=parts,
         config=types.GenerateContentConfig(system_instruction=system_instruction),
     )

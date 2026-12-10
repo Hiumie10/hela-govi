@@ -281,6 +281,26 @@ def add_message(
         return int(cur.lastrowid)
 
 
+def update_message_tts(
+    message_id: int,
+    *,
+    tts_bytes: bytes | None,
+    tts_error: str | None,
+    db_path: Path = DB_PATH,
+) -> bool:
+    """Update generated speech details for a persisted assistant message."""
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            UPDATE messages
+            SET tts_bytes = ?, tts_error = ?
+            WHERE id = ? AND role = 'assistant'
+            """,
+            (tts_bytes, tts_error, message_id),
+        )
+        return cur.rowcount > 0
+
+
 def list_conversations(
     user_id: int,
     limit: int = 20,

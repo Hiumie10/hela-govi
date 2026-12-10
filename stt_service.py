@@ -2,14 +2,63 @@
 
 from __future__ import annotations
 
-from google.genai import types
+from io import BytesIO
+import time
 
-from gemini_service import get_client
+from google import genai
+from google.genai import errors, types
 
 from i18n import LANGUAGES
 
-TRANSCRIPTION_MODEL_ID = "gemini-3.1-flash-lite"
+TRANSCRIPTION_MODEL_ID = "gemini-3.5-transcribe"
+TRANSCRIPTION_API_VERSION = "v1beta"
 TRANSCRIPTION_TIMEOUT_MS = 30_000
+TRANSCRIPTION_RETRY_DELAYS_S = (1, 2)
+
+
+def _create_transcription_client(api_key: str | None) -> genai.Client:
+    http_options = types.HttpOptions(
+        api_version=TRANSCRIPTION_API_VERSION,
+        timeout=TRANSCRIPTION_TIMEOUT_MS,
+    )
+    cleaned_key = (api_key or "").strip()
+    if cleaned_key:
+        return genai.Client(api_key=cleaned_key, http_options=http_options)
+    return genai.Client(http_options=http_options)
+
+
+def _generate_transcription(
+    client: genai.Client,
+    uploaded_audio: types.File,
+    language_code: str,
+) -> str:
+    attempt = 0
+    while True:
+        try:
+            response = client.interactions.create(
+                api_version=TRANSCRIPTION_API_VERSION,
+                model=TRANSCRIPTION_MODEL_ID,
+                input=[
+                    {
+                        "type": "audio",
+                        "uri": uploaded_audio.uri,
+                        "mime_type": uploaded_audio.mime_type,
+                    }
+                ],
+                generation_config={
+                    "transcription_config": {
+                        "language_codes": [language_code],
+                    }
+                },
+            )
+            return (response.output_text or "").strip()
+        except errors.ServerError as exc:
+            if exc.code != 503:
+                raise
+            if attempt >= len(TRANSCRIPTION_RETRY_DELAYS_S):
+                raise
+            time.sleep(TRANSCRIPTION_RETRY_DELAYS_S[attempt])
+            attempt += 1
 
 
 def transcribe_speech(
@@ -23,23 +72,26 @@ def transcribe_speech(
     if not audio_bytes:
         raise ValueError("No recording was provided.")
 
-    language = LANGUAGES.get(lang_code, LANGUAGES["en"])["short_label"]
-    client = get_client(api_key, timeout_ms=TRANSCRIPTION_TIMEOUT_MS)
-    response = client.models.generate_content(
-        model=TRANSCRIPTION_MODEL_ID,
-        contents=[
-            types.Part.from_bytes(data=audio_bytes, mime_type=audio_mime_type),
-            f"Transcribe this recording in {language}. Return only the words spoken, in the original script.",
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction=(
-                "You are a speech transcription service. Transcribe the audio faithfully in its original "
-                f"language, expected to be {language}. Keep the original script. Do not translate, summarize, "
-                "answer, or add labels; return only the words that were spoken."
-            ),
-        ),
+    language = LANGUAGES.get(lang_code, LANGUAGES["en"])
+    client = _create_transcription_client(api_key)
+    audio_stream = BytesIO(audio_bytes)
+    audio_stream.name = "hela_govi_voice_recording"
+    uploaded_audio = client.files.upload(
+        file=audio_stream,
+        config={
+            "mime_type": audio_mime_type,
+            "display_name": "hela_govi_voice_recording",
+        },
     )
-    transcript = (response.text or "").strip()
+    try:
+        transcript = _generate_transcription(
+            client,
+            uploaded_audio,
+            language["tts_lang"],
+        )
+    finally:
+        client.files.delete(name=uploaded_audio.name)
+
     if not transcript:
         raise ValueError("Gemini did not detect any speech in the recording.")
     return transcript

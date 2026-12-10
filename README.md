@@ -7,14 +7,28 @@ Hela Govi is a Streamlit farming assistant for Sri Lankan farmers. It combines c
 - **Crop advice:** Ask questions about paddy, chilli, or tea by typing, recording a voice question, or sharing a leaf photo.
 - **Chilli leaf classifier:** A local TensorFlow Lite model analyzes chilli images and predicts one of five labels: `Curl`, `Healthy`, `Spot`, `Whitefly`, or `Yellowish`. It shows a model score and flags some results as uncertain. The score is not a calibrated accuracy measure.
 - **Gemini advice:** After a chilli prediction, Gemini uses the predicted label and the available agriculture reference PDFs to generate farmer-friendly guidance. Gemini also handles general chat and image questions for the supported crops.
-- **Voice:** Gemini transcribes recorded questions and reads replies aloud in English, Sinhala, or Tamil.
+- **Voice:** Gemini transcribes recorded questions and generates spoken replies using Gemini text-to-speech (TTS).
 - **Crop library:** Browse the three crops currently supported by the app: paddy, chilli, and tea.
 - **Weather:** View current conditions and a three-day forecast for 25 Sri Lankan districts, using [Open-Meteo](https://open-meteo.com/).
 - **Farming references and notices:** Browse and download selected local agriculture documents.
 - **Environmental guidance:** Read practical reminders about soil, water, and beneficial insects.
-- **Appearance:** Switch between light and dark themes from the sidebar.
 - **Accounts and history:** Sign in to save conversations in the local database, or continue as a guest. Guest conversations are not written to the database.
 - **Languages:** English, Sinhala, and Tamil.
+
+### Home page and navigation
+
+The home page keeps language and crop selectors in the left sidebar. **Get Started** opens the sign-in/create-account page, where users can also continue as a guest. The header links jump to Features, Analytics, and How it works.
+
+The six feature cards open:
+
+1. AI Disease Detector
+2. AI Farming Chatbot
+3. Crop Library
+4. Live Weather
+5. Farming Notices
+6. Eco Farming Tips
+
+The “From farm to decision” section summarizes the workflow: choose a crop, share a photo or voice recording or type a question, receive guidance, and choose a next step. A theme button switches between light and dark themes from the home, sign-in, and main-app sidebars.
 
 ### Important model scope
 
@@ -50,7 +64,7 @@ To add references, place PDF files in `docs/`. They will be picked up by the app
 ## Requirements
 
 - Python 3.11 is recommended.
-- A Gemini API key for Gemini chat, Gemini voice transcription, and PDF grounding.
+- A Gemini API key for chat, voice transcription, spoken replies, and PDF grounding.
 - The supplied chilli model and labels:
   - `models/chili_model.tflite`
   - `labels/labels.txt`
@@ -78,11 +92,9 @@ Keep `.env` and all credentials out of version control. Start the app with:
 .\venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-### Spoken replies
+Open the URL printed by Streamlit (by default, `http://localhost:8501`) in your browser. Stop the local server with **Ctrl+C** in the PowerShell window.
 
-Spoken replies use Gemini text-to-speech and the same `GEMINI_API_KEY` configured
-for chat. No Google Cloud service-account credentials are required. An internet
-connection and access to the Gemini TTS model are required for playback.
+Spoken replies use Gemini TTS with the same `GEMINI_API_KEY`; a separate Google Cloud service account is not required. The app generates WAV audio in the selected response language.
 
 ## Try the main workflows
 
@@ -109,7 +121,7 @@ db.py                   Local SQLite users and signed-in conversation history
 gemini_service.py       Gemini chat, chilli advice, and PDF File API integration
 ml_service.py           Local LiteRT chilli image classifier
 stt_service.py          Gemini speech transcription
-tts_service.py          Gemini text-to-speech for spoken replies
+tts_service.py          Gemini text-to-speech audio generation
 i18n.py                 English, Sinhala, and Tamil interface text
 hela_govi_logo.jpg      Hela Govi logo used in the app and browser tab
 docs/                   Agriculture reference PDFs supplied to Gemini
@@ -127,4 +139,4 @@ tests/                  Automated service tests
 ## Useful links
 
 - [Open-Meteo](https://open-meteo.com/)
-- [Gemini text-to-speech documentation](https://aistudio.google.com/docs/speech-generation)
+- [Gemini text-to-speech documentation](https://ai.google.dev/gemini-api/docs/speech-generation)
