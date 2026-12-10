@@ -243,3 +243,73 @@ def ask_hela_govi(
     if not reply_text:
         reply_text = "No response text was returned by the model. Please try again."
     return reply_text, None
+
+
+def ask_chili_disease_advice(
+    client: genai.Client,
+    *,
+    lang_code: str,
+    uploaded_docs: list[dict[str, str]],
+    predicted_class: str,
+    confidence: float,
+    uncertain: bool,
+    user_text: str = "",
+    conversation_history: list[dict[str, str]] | None = None,
+) -> tuple[str, str | None]:
+    """Ask Gemini for manual-grounded chilli advice based on the LiteRT prediction."""
+    if not 0.0 <= confidence <= 1.0:
+        raise ValueError("Chilli prediction confidence must be between 0 and 1.")
+
+    lang_info = LANGUAGES.get(lang_code, LANGUAGES["en"])
+    system_instruction = (
+        "You are Hela Govi, a practical agricultural advisor for Sri Lankan chilli farmers. "
+        f"Respond only in {lang_info['llm_name']}, using short, simple, farmer-friendly language. "
+        "Use the attached Sri Lanka Department of Agriculture and Tea Research Institute documents "
+        "as the factual source for symptoms, causes, treatment, management, and prevention. "
+        "Do not invent disease facts, pesticide names, doses, or treatment claims. If the documents "
+        "do not support a requested detail, say that reliable information is not available in the "
+        "provided references and recommend checking with a local Agriculture Instructor. "
+        "The classifier label is a model suggestion, not a confirmed diagnosis. The displayed "
+        "confidence is an uncalibrated model score, not a guarantee. Never present it as certainty. "
+        "When instructed that the result is uncertain, clearly say expert verification is needed. "
+        "Cover: what the predicted condition means, common symptoms, possible causes, recommended "
+        "management or treatment, prevention, and practical next steps for a Sri Lankan farmer. "
+        "For a Healthy prediction, do not claim the plant is certainly disease-free; advise monitoring."
+    )
+
+    parts: list[types.Part] = [
+        types.Part.from_uri(file_uri=doc["uri"], mime_type=doc["mime_type"])
+        for doc in uploaded_docs
+    ]
+    prompt_lines = [
+        "The farmer selected chilli.",
+        f"LiteRT classifier prediction: {predicted_class}.",
+        f"Model confidence score: {confidence:.1%} (uncalibrated).",
+        f"Treat this result as uncertain: {'yes' if uncertain else 'no'}.",
+    ]
+    if conversation_history:
+        history_lines = []
+        for message in conversation_history[-12:]:
+            text = message.get("text", "").strip()
+            if text:
+                speaker = "Farmer" if message.get("role") == "user" else "Advisor"
+                history_lines.append(f"{speaker}: {text}")
+        if history_lines:
+            prompt_lines.append("Recent conversation:\n" + "\n".join(history_lines))
+    if user_text.strip():
+        prompt_lines.append(f"Farmer's question: {user_text.strip()}")
+    else:
+        prompt_lines.append(
+            "Explain the predicted chilli leaf condition and give the requested practical guidance."
+        )
+    parts.append(types.Part.from_text(text="\n".join(prompt_lines)))
+
+    response = client.models.generate_content(
+        model=MODEL_ID,
+        contents=parts,
+        config=types.GenerateContentConfig(system_instruction=system_instruction),
+    )
+    reply_text = (response.text or "").strip()
+    if not reply_text:
+        raise RuntimeError("Gemini returned no advice for the chilli model prediction.")
+    return reply_text, None

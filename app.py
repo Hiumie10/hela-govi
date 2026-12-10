@@ -30,11 +30,13 @@ from db import (
     update_user_preferences,
 )
 from gemini_service import (
+    ask_chili_disease_advice,
     ask_hela_govi,
     ensure_pdfs_uploaded,
     get_client,
 )
 from i18n import CROPS, LANGUAGES, get_home_text, get_text
+from ml_service import ChiliModelError, ChiliPrediction, predict_chili_condition
 from stt_service import transcribe_speech
 from tts_service import synthesize_speech
 
@@ -775,6 +777,9 @@ def _init_state() -> None:
         "voice_transcript": None,
         "voice_transcript_key": None,
         "home_feature": None,
+        "chili_prediction_hash": None,
+        "chili_prediction_crop": None,
+        "chili_prediction": None,
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -1314,6 +1319,7 @@ def _submit_turn(
     image_mime: str,
     audio_bytes: bytes | None,
     audio_mime: str,
+    chili_prediction: ChiliPrediction | None = None,
 ) -> None:
     if not api_key.strip():
         st.error(get_text(lang_code, "api_key_missing"))
@@ -1321,6 +1327,14 @@ def _submit_turn(
 
     if not user_text.strip() and not image_bytes and not audio_bytes:
         st.warning(get_text(lang_code, "need_input_warning"))
+        return
+
+    if crop_key == "chilli" and image_bytes and chili_prediction is None:
+        st.error(
+            get_text(lang_code, "chili_model_error").format(
+                err="Please upload the chilli image again so it can be classified."
+            )
+        )
         return
 
     audio_for_model = None
@@ -1341,6 +1355,19 @@ def _submit_turn(
         if audio_bytes:
             labels.append(get_text(lang_code, "voice_only_label"))
         display_text = " ".join(labels)
+    if chili_prediction is not None:
+        class_key = f"chili_class_{chili_prediction.label.casefold()}"
+        condition = get_text(lang_code, class_key)
+        if condition == class_key:
+            condition = chili_prediction.label
+        prediction_note = (
+            get_text(lang_code, "chili_prediction").format(condition=condition)
+            + " · "
+            + get_text(lang_code, "chili_confidence").format(
+                confidence=chili_prediction.confidence * 100
+            )
+        )
+        display_text = f"{display_text}\n{prediction_note}" if display_text else prediction_note
 
     conversation_history = [
         {"role": message["role"], "text": message.get("text", "")}
@@ -1364,18 +1391,30 @@ def _submit_turn(
         try:
             docs = _ensure_manuals_synced(api_key)
             client = get_client(api_key, timeout_ms=45_000)
-            reply_text, new_interaction_id = ask_hela_govi(
-                client,
-                lang_code=lang_code,
-                crop_key=crop_key,
-                uploaded_docs=docs,
-                user_text=user_text,
-                image_bytes=image_bytes,
-                image_mime_type=image_mime,
-                audio_bytes=audio_for_model,
-                audio_mime_type=audio_mime,
-                conversation_history=conversation_history,
-            )
+            if crop_key == "chilli" and image_bytes and chili_prediction is not None:
+                reply_text, new_interaction_id = ask_chili_disease_advice(
+                    client,
+                    lang_code=lang_code,
+                    uploaded_docs=docs,
+                    predicted_class=chili_prediction.label,
+                    confidence=chili_prediction.confidence,
+                    uncertain=chili_prediction.uncertain,
+                    user_text=user_text,
+                    conversation_history=conversation_history,
+                )
+            else:
+                reply_text, new_interaction_id = ask_hela_govi(
+                    client,
+                    lang_code=lang_code,
+                    crop_key=crop_key,
+                    uploaded_docs=docs,
+                    user_text=user_text,
+                    image_bytes=image_bytes,
+                    image_mime_type=image_mime,
+                    audio_bytes=audio_for_model,
+                    audio_mime_type=audio_mime,
+                    conversation_history=conversation_history,
+                )
             st.session_state.interaction_id = new_interaction_id
         except Exception as exc:
             assistant_err = {
@@ -1867,6 +1906,7 @@ col_photo, col_voice = st.columns(2, gap="large")
 
 active_image_bytes: bytes | None = None
 active_image_mime = "image/jpeg"
+active_chili_prediction: ChiliPrediction | None = None
 
 with col_photo:
     with st.container(border=True, key="leaf_card"):
@@ -1920,6 +1960,9 @@ with col_photo:
         chosen_img = camera_img if camera_img is not None else uploaded_img
         if chosen_img is None:
             st.session_state.photo_cleared_hash = None
+            st.session_state.chili_prediction_hash = None
+            st.session_state.chili_prediction_crop = None
+            st.session_state.chili_prediction = None
         else:
             raw_img_bytes = chosen_img.getvalue()
             img_hash = _bytes_hash(raw_img_bytes)
@@ -1928,8 +1971,56 @@ with col_photo:
                 active_image_mime = _detect_mime(chosen_img, "image/jpeg")
                 st.image(active_image_bytes, use_container_width=True)
                 st.success(get_text(lang_code, "photo_ready"))
+                if crop_key == "chilli":
+                    cached_prediction = st.session_state.chili_prediction
+                    if (
+                        st.session_state.chili_prediction_hash == img_hash
+                        and st.session_state.chili_prediction_crop == crop_key
+                        and isinstance(cached_prediction, ChiliPrediction)
+                    ):
+                        active_chili_prediction = cached_prediction
+                    else:
+                        try:
+                            with st.spinner(get_text(lang_code, "analyzing")):
+                                active_chili_prediction = predict_chili_condition(
+                                    active_image_bytes
+                                )
+                        except ChiliModelError as exc:
+                            st.session_state.chili_prediction_hash = None
+                            st.session_state.chili_prediction_crop = None
+                            st.session_state.chili_prediction = None
+                            st.error(
+                                get_text(lang_code, "chili_model_error").format(err=exc)
+                            )
+                        else:
+                            st.session_state.chili_prediction_hash = img_hash
+                            st.session_state.chili_prediction_crop = crop_key
+                            st.session_state.chili_prediction = active_chili_prediction
+
+                    if active_chili_prediction is not None:
+                        class_key = (
+                            "chili_class_" + active_chili_prediction.label.casefold()
+                        )
+                        condition = get_text(lang_code, class_key)
+                        if condition == class_key:
+                            condition = active_chili_prediction.label
+                        st.info(
+                            get_text(lang_code, "chili_prediction").format(
+                                condition=condition
+                            )
+                        )
+                        st.caption(
+                            get_text(lang_code, "chili_confidence").format(
+                                confidence=active_chili_prediction.confidence * 100
+                            )
+                        )
+                        if active_chili_prediction.uncertain:
+                            st.warning(get_text(lang_code, "chili_low_confidence"))
                 if st.button(get_text(lang_code, "clear_photo"), key="clear_photo_btn"):
                     st.session_state.photo_cleared_hash = img_hash
+                    st.session_state.chili_prediction_hash = None
+                    st.session_state.chili_prediction_crop = None
+                    st.session_state.chili_prediction = None
                     st.rerun()
 
 active_audio_bytes: bytes | None = None
@@ -2026,6 +2117,7 @@ if send_media_clicked:
         image_mime=active_image_mime,
         audio_bytes=active_audio_bytes,
         audio_mime=active_audio_mime,
+        chili_prediction=active_chili_prediction,
     )
     st.rerun()
 
@@ -2074,6 +2166,7 @@ if not st.session_state.messages:
                     image_mime=active_image_mime,
                     audio_bytes=aud_to_send,
                     audio_mime=active_audio_mime,
+                    chili_prediction=active_chili_prediction,
                 )
                 st.rerun()
 
@@ -2115,5 +2208,6 @@ if chat_prompt:
         image_mime=active_image_mime,
         audio_bytes=aud_to_send,
         audio_mime=active_audio_mime,
+        chili_prediction=active_chili_prediction,
     )
     st.rerun()
